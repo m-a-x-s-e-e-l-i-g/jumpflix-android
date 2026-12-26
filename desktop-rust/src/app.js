@@ -2,7 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const send = message => window.ipc.postMessage(message);
-const nav = ['home', 'search', 'list'];
+const nav = ['home', 'search', 'list', 'account'];
 const text = (tag, content, cls = '') => {
   const node = document.createElement(tag);
   node.className = cls;
@@ -12,8 +12,8 @@ const text = (tag, content, cls = '') => {
 const fold = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const byline = film => [film.year, film.duration, ...film.creators || []].filter(Boolean).join('  ·  ');
 let films = [], rows = [], screen = 'home', detail = null, origin, limit = 30;
-let saved = new Set();
-try { saved = new Set(JSON.parse(localStorage.getItem('saved') || '[]')); } catch {}
+let guestList = new Set();
+try { guestList = new Set(JSON.parse(localStorage.getItem('saved') || '[]')); } catch {}
 // The engine's default lazy-loading margin can download several screens of full-size posters.
 const visible = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
@@ -39,6 +39,9 @@ function button(label, action, cls) {
   b.onclick = action;
   return b;
 }
+function nativeVideo(film) {
+  return !film.paid && ['direct','hls'].includes(film.playback?.kind) && /^https:\/\//i.test(film.playback.url);
+}
 function embed(film) {
   if (film.paid || !film.playback) return;
   const {kind, url} = film.playback;
@@ -58,22 +61,6 @@ function embed(film) {
   }
 }
 function website(film) { send('title:' + film.type + '/' + film.slug); }
-function play(film) {
-  const src = embed(film);
-  if (!src) return website(film);
-  const frame = document.createElement('iframe');
-  frame.title = film.title;
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
-  frame.src = src;
-  $('playing').textContent = film.title;
-  $('source').onclick = () => website(film);
-  $('player').append(frame);
-  $('player').showModal();
-  $('back').focus();
-}
-$('back').onclick = () => $('player').close();
-$('player').onclose = () => $('player').querySelector('iframe')?.remove();
 function hero(film) {
   const panel = $('hero');
   panel.replaceChildren();
@@ -81,14 +68,13 @@ function hero(film) {
   if (!film) return;
   const actions = text('div', '', 'actions');
   if (detail) actions.append(button('← Back', back));
-  actions.append(button(embed(film) ? '▶  Play' : 'Watch on web ↗', () => play(film), 'primary'));
-  const label = () => saved.has(film.id) ? '✓  In my list' : '＋  My list';
-  const save = button(label(), () => {
-    if (saved.has(film.id)) saved.delete(film.id); else saved.add(film.id);
-    try { localStorage.setItem('saved', JSON.stringify([...saved])); } catch {}
-    save.textContent = label();
-  });
-  actions.append(save);
+  if (film.type === 'series') {
+    actions.append(button('Episodes', () => $('extra').querySelector('button')?.focus(), 'primary'));
+  } else {
+    actions.append(playButton(film));
+  }
+  actions.append(saveButton(film));
+  if (detail && member && film.type === 'movie') actions.append(watchedButton(film));
   panel.append(poster(film,'backdrop'), poster(film,'cover'),
     text('small', detail ? film.type.toUpperCase() : 'FEATURED FILM'),
     text('h1',film.title), text('div',byline(film),'meta'),
@@ -98,14 +84,17 @@ function back() {
   if (!detail) return navigate('home');
   detail = null;
   render();
-  const card = [...$('grid').children].find(c => c.dataset.id === origin.id);
+  const card = [...$(origin.area).querySelectorAll('[data-id]')].find(c => c.dataset.id === origin.id);
   window.scrollTo(0,origin.y);
   (card || $(screen)).focus({preventScroll:true});
 }
 function show(film) {
-  origin = {id:film.id, y:window.scrollY};
+  const area = document.activeElement.closest('section')?.id || 'grid';
+  origin = {id:film.id, y:window.scrollY, area};
+  $('profile').hidden = $('continuing').hidden = true;
   detail = film;
   hero(film);
+  showExtra(film);
   $('browse').hidden = true;
   window.scrollTo(0,0);
   $('hero').querySelector('.primary').focus();
@@ -116,27 +105,37 @@ function cards(from = 0) {
     const card = button('',() => show(film),'card');
     card.dataset.id = film.id;
     card.append(poster(film), text('span',film.title));
+    if (historyFor(film)?.seen) card.append(text('b','✓ Watched','seen'));
     chunk.append(card);
   }
   $('grid').append(chunk);
   $('more').hidden = rows.length <= limit;
 }
 function render() {
-  $('browse').hidden = false;
+  $('extra').hidden = true;
+  $('extra').replaceChildren();
+  $('profile').hidden = screen !== 'account';
+  $('browse').hidden = screen === 'account';
+  $('continuing').hidden = true;
+  $('hero').hidden = screen === 'account';
   $('query').hidden = screen !== 'search';
   nav.forEach(id => $(id).setAttribute('aria-current',String(screen === id)));
+  if (screen === 'account') { showProfile(); return; }
   const term = fold($('query').value.trim());
-  rows = screen === 'list' ? films.filter(f => saved.has(f.id)) :
+  rows = screen === 'list' ? films.filter(f => isSaved(f)) :
     screen === 'search' ? films.filter(f => f.keywords.includes(term)) : films;
-  const picks = screen === 'home' ? films.filter(f => embed(f) && f.thumbnail) : [];
+  const picks = screen === 'home' ? films.filter(f => embed(f) && f.thumbnail && !historyFor(f)?.seen && (!member || member.history)) : [];
   hero(picks[Math.floor(Date.now()/86400000) % picks.length]);
   $('heading').textContent = screen === 'home' ? 'New' : screen === 'list' ?
     (rows.length ? 'My list' : 'Your list is empty') : rows.length + ' results';
   visible.disconnect();
   $('grid').replaceChildren();
   cards();
+  if (screen === "home") showContinue();
 }
 function navigate(id) {
+  if (id !== 'account') $('password').value = '';
+  targetEpisode = null;
   screen = id;
   detail = null;
   limit = 30;
@@ -162,13 +161,14 @@ document.addEventListener('keydown', e => {
     else send('exitfull');
     return;
   }
-  if (!e.key.startsWith('Arrow') || (e.target === $('query') && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
+  if (e.target.matches('textarea,select') || (e.target.matches('input') && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
+  if (!e.key.startsWith('Arrow') || e.target.matches('video')) return;
   const root = $('player').open ? $('player') : document;
   const rect = document.activeElement.getBoundingClientRect();
   const horizontal = ['ArrowLeft','ArrowRight'].includes(e.key);
   const sign = ['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1;
   let best, score = Infinity;
-  for (const item of root.querySelectorAll('button,input')) {
+  for (const item of root.querySelectorAll('button:not(:disabled),input,textarea,select')) {
     if (!item.offsetWidth || item === document.activeElement) continue;
     const b = item.getBoundingClientRect();
     const x = b.left - rect.left + (b.width - rect.width)/2;
@@ -188,7 +188,8 @@ function receive(items, live, probe) {
   snapshot = serialized;
   const current = document.activeElement;
   if (changed) films = items.map(f => ({...f,keywords:fold([f.title,...f.creators || [],...f.starring || []].join(' '))}));
-  if (changed && !detail && !$('player').open) {
+  if (changed && screen === 'account' && !detail && member) showProfile();
+  if (changed && !detail && screen !== 'account' && !$('player').open) {
     const focus = current.dataset.id;
     const action = [...document.querySelectorAll('.actions button')].indexOf(current);
     render();
@@ -202,4 +203,4 @@ function receive(items, live, probe) {
       ' requestedPosters=' + document.querySelectorAll('.card img[src]').length);
   }));
 }
-send('ready');
+// player.js sends ready once all local scripts have loaded.

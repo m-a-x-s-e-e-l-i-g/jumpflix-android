@@ -4,7 +4,7 @@
 
 <h1 align="center">JUMPFLIX Apps</h1>
 
-<p align="center">Parkour cinema for the big screen. Android TV first, Android phones, and a Compose Multiplatform desktop preview.</p>
+<p align="center">Parkour cinema for the big screen. Android TV first, Android phones, and desktop previews in Rust and Compose Multiplatform.</p>
 
 <p align="center">
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/android.yml"><img src="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/android.yml/badge.svg" alt="Android build"></a>
@@ -18,6 +18,13 @@
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases">Download alpha</a> ·
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/issues">Report an issue</a>
 </p>
+
+## Rust desktop preview
+
+The [small desktop client](desktop-rust/README.md) shares one codebase across
+Windows, Linux and macOS. Preview 2 adds JUMPFLIX accounts, XPOP and statistics,
+private lists, ratings, reviews, and viewing history for films and episodes.
+See the client README for platform requirements and current limitations.
 
 ## What it does
 

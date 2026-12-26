@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::catalog;
+use crate::{account::Account, api::Api, catalog, oauth};
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
 use std::{path::PathBuf, time::Instant};
 use tao::{
     dpi::LogicalSize,
@@ -47,20 +52,26 @@ fn title_url(path: &str) -> Option<String> {
 
 fn open_title(path: &str) {
     if let Some(url) = title_url(path) {
-        #[cfg(windows)]
-        let cmd = "explorer.exe";
-        #[cfg(target_os = "macos")]
-        let cmd = "open";
-        #[cfg(target_os = "linux")]
-        let cmd = "xdg-open";
-        std::thread::spawn(move || {
-            let _ = std::process::Command::new(cmd).arg(url).status();
-        });
+        external(url);
     }
+}
+
+pub fn external(url: String) {
+    #[cfg(windows)]
+    let cmd = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(target_os = "linux")]
+    let cmd = "xdg-open";
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new(cmd).arg(url).status();
+    });
 }
 
 enum Message {
     Ready,
+    Reply(Value),
+    Flushed,
     Data(String, bool),
     Fullscreen,
     ExitFull,
@@ -78,12 +89,44 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
         .with_min_inner_size(LogicalSize::new(760., 500.))
         .build(&event_loop)?;
     let proxy = event_loop.create_proxy();
+    let key = oauth::random();
+    let ipc_key = key.clone();
+    let (tx, rx) = mpsc::channel::<Option<Value>>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = cancelled.clone();
+    let notify = proxy.clone();
+    let stop = cancelled.clone();
+    std::thread::spawn(move || {
+        let api = Api::new();
+        let mut account = Account::default();
+        for cmd in rx {
+            let Some(cmd) = cmd else {
+                let _ = account.flush(&api);
+                break;
+            };
+            let reply = account.handle(&api, cmd, &stop);
+            if notify.send_event(Message::Reply(reply)).is_err() {
+                break;
+            }
+        }
+        let _ = notify.send_event(Message::Flushed);
+    });
+    let requests = tx.clone();
     let mut context = WebContext::new(Some(dir.join("webview")));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color((16,15,15,255))
         .with_custom_protocol("jumpflix".into(), move |_,req| {
+            if req.uri().path()=="/hls.js" {
+                use std::io::Read;
+                let mut script=Vec::new();
+                let _=flate2::read::GzDecoder::new(&include_bytes!(concat!(env!("OUT_DIR"),"/hls.gz"))[..]).read_to_end(&mut script);
+                return Response::builder().header("Content-Type","text/javascript").body(script.into()).unwrap();
+            }
             let (kind, content): (&str,&[u8]) = match req.uri().path() {
                 "/" => ("text/html; charset=utf-8",include_bytes!("index.html")),
+                "/account.js" => ("text/javascript; charset=utf-8",include_bytes!("account.js")),
+                "/player.js" => ("text/javascript; charset=utf-8",include_bytes!("player.js")),
+                "/kernel.svg" => ("image/svg+xml",include_bytes!("kernel.svg")),
                 "/app.js" => ("text/javascript; charset=utf-8",include_bytes!("app.js")),
                 "/style.css" => ("text/css",include_bytes!("style.css")),
                 "/popcorn.png" => ("image/png",MASCOT),
@@ -92,13 +135,35 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
                 _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
             };
             Response::builder().header("Content-Type",kind)
-                .header("Content-Security-Policy","default-src 'self'; img-src 'self' https:; frame-src https://www.youtube.com https://player.vimeo.com; object-src 'none'; base-uri 'none'; form-action 'none'")
+                .header("Content-Security-Policy","default-src 'self'; connect-src 'self' https:; media-src https: blob:; img-src 'self' https:; frame-src https://www.youtube.com https://player.vimeo.com; object-src 'none'; base-uri 'none'; form-action 'none'")
                 .body(content.into()).unwrap()
         })
         .with_navigation_handler(|url| local(&url))
         .with_new_window_req_handler(|_,_| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
             if !local(&req.uri().to_string()) { return; }
+            // Some system WebViews report the top URL for iframe IPC. Only the local
+            // main document receives the per-window capability via evaluate_script.
+            if let Some(raw)=req.body().strip_prefix("account:") {
+                if raw.len()>32768{return;}
+                let Ok(mut cmd)=serde_json::from_str::<Value>(raw) else {return;};
+                if cmd["key"]!=ipc_key{return;}
+                cmd["key"]=Value::Null;
+                match cmd["op"].as_str() {
+                    Some("cancel")=>cancel.store(true,Ordering::Release),
+                    Some("series")=>{
+                        let sender=proxy.clone();
+                        std::thread::spawn(move || {
+                            let slug=cmd["slug"].as_str().unwrap_or("");
+                            let episodes=catalog::series(slug).ok();
+                            let _=sender.send_event(Message::Reply(json!({"op":"series","slug":slug,"series":episodes})));
+                        });
+                    }
+                    Some("google"|"link")=>{cancel.store(false,Ordering::Release);let _=requests.send(Some(cmd));}
+                    _=>{let _=requests.send(Some(cmd));}
+                }
+                return;
+            }
             let msg = match req.body().as_str() {
                 "ready" => Message::Ready,
                 "fullscreen" => Message::Fullscreen,
@@ -125,13 +190,28 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
 
     let worker = event_loop.create_proxy();
     let mut launched = false;
+    let mut closing = false;
     event_loop.run(move |event, _, control| {
         *control = ControlFlow::Wait;
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control = ControlFlow::Exit,
+            } if !closing => {
+                closing = true;
+                cancelled.store(true, Ordering::Release);
+                window.set_visible(false);
+                let _ = tx.send(None);
+                let timeout = worker.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let _ = timeout.send_event(Message::Flushed);
+                });
+            }
+            Event::UserEvent(Message::Flushed) if closing => *control = ControlFlow::Exit,
+            Event::UserEvent(Message::Reply(reply)) if !closing => {
+                let _ = web.evaluate_script(&format!("onAccount({reply})"));
+            }
             Event::UserEvent(Message::Fullscreen) => {
                 let mode = window
                     .fullscreen()
@@ -140,7 +220,16 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
                 window.set_fullscreen(mode);
             }
             Event::UserEvent(Message::ExitFull) => window.set_fullscreen(None),
-            Event::UserEvent(Message::Ready) if !launched => {
+            Event::UserEvent(Message::Ready) => {
+                let _ = web.evaluate_script(&format!("connectAccount('{key}',{probe})"));
+                if !launched {
+                    let info = worker.clone();
+                    std::thread::spawn(move || {
+                        let supported = oauth::available(&Api::new());
+                        let _ = info
+                            .send_event(Message::Reply(json!({"op":"support","google":supported})));
+                    });
+                }
                 launched = true;
                 let sender = worker.clone();
                 let cache = dir.clone();

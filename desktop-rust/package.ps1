@@ -14,10 +14,10 @@ try {
     $loader = Join-Path (Split-Path $manifest) 'x64/WebView2Loader.dll'
     $release = Join-Path $meta.target_directory 'release'
     Copy-Item -LiteralPath $loader -Destination $release
-    $out = New-Item -ItemType Directory -Force -Path ../build/rust-preview
+    $out = New-Item -ItemType Directory -Force -Path ../build/rust-accounts
     $zip = Join-Path $out 'jumpflix-rust-windows-x64.zip'
     $files = @("$release/jumpflix.exe", "$release/WebView2Loader.dll", '../LICENSE',
-        '../app/src/main/assets/licenses/BebasNeue-OFL.txt', 'README.md')
+        '../app/src/main/assets/licenses/BebasNeue-OFL.txt', 'vendor/hls-LICENSE.txt', 'README.md')
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  jumpflix-rust-windows-x64.zip" | Set-Content "$out/SHA256SUMS.txt" -Encoding ascii

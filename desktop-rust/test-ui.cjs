@@ -16,6 +16,7 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
       if (url.host === 'jumpflix.localhost') {
         const name = url.pathname.slice(1) || 'index.html';
         const files = {'index.html':'src/index.html','style.css':'src/style.css','app.js':'src/app.js',
+          'account.js':'src/account.js','player.js':'src/player.js','kernel.svg':'src/kernel.svg',
           'brand.ttf':'../app/src/main/res/font/bebas_neue.ttf','popcorn.png':'../app/src/main/res/drawable-nodpi/mascot_icon.png'};
         return files[name] ? route.fulfill({path:files[name]}) : route.abort();
       }
@@ -23,7 +24,9 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
       return route.abort();
     });
     await page.goto('https://jumpflix.localhost/');
+    assert.deepEqual(errors,[]);
     assert.equal(await page.evaluate(() => window.sent), 'ready');
+    await page.evaluate(() => connectAccount('fixture'));
     await page.evaluate(data => receive(data,false,false), items.filter(i => i.available));
     assert.equal(await page.locator('.card').count(), 30);
     if (process.env.SCREENSHOT) {
@@ -41,9 +44,9 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
     await page.fill('#query','ninety nine');
     await page.locator('.card').first().click();
-    assert.match(await page.textContent('h1'),/Ninety Nine/);
+    assert.match(await page.textContent('#hero h1'),/Ninety Nine/);
     await page.locator('.actions button').last().click();
-    await page.click('.primary');
+    await page.click('#hero .primary');
     assert.match(await page.getAttribute('iframe','src'),/^https:\/\/www\.youtube\.com\/embed\//);
     await page.click('#back');
     await page.keyboard.press('Escape');
@@ -53,7 +56,92 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     await page.click('#home');
     await page.click('#more');
     assert.equal(await page.locator('.card').count(),60);
+    await page.click('#account');
+    await page.fill('#email','fixture@example.test');
+    await page.fill('#password','fixture-password');
+    await page.click('#signin .primary');
+    const sent = () => page.evaluate(() => JSON.parse(window.sent.slice(8)));
+    assert.equal((await sent()).op,'login');
+    assert.equal(await page.inputValue('#password'),'');
+    const account = {
+      profile:{id:'fixture',name:'Alex',email:'fixture@example.test',google:true},saved:[],
+      history:{'movie:316':{time:55,seen:false,position:30,duration:100}},
+      stats:{points:30,watched_items:3,ratings_count:1,reviews_count:0,watched_movies:3,catalog_movies:350,
+        watched_series:0,watched_episodes:0,catalog_episodes:30,total_position_seconds:5500,average_rating:8,
+        contributions:{units:0,approved:0,pending:1,declined:0}},
+      ratings:{316:8},reviews:{}
+    };
+    const reply = (op,account) => page.evaluate(payload => onAccount(payload), {op,account});
+    await reply('login',account);
+    assert.equal(await page.textContent('#points'),'30');
+    await page.evaluate(() => onAccount({op:'support',google:true}));
+    assert.equal(await page.getByText('Continue with Google').isVisible(),false);
+    assert.equal(await page.getByText('Connect Google account').count(),0);
+    assert.equal(await page.getByText('Google connected').count(),1);
+    if (process.env.SCREENSHOT) await page.screenshot({path:'target/account.png'});
+    await page.click('#list');
+    assert.equal(await page.locator('.card').count(),0);
+    await page.click('#home');
+    await page.locator('#continuing .entry').click();
+    assert.equal(await page.inputValue('#extra select'),'8');
+    await page.fill('#reviewText','My review');
+    await page.getByText('Publish review').click();
+    assert.equal((await sent()).value,'My review');
+    assert.equal((await sent()).owner,'fixture');
+    account.reviews[316]='My review';
+    await reply('review',account);
+    await page.getByText('Resume',{exact:true}).click();
+    assert.match(await page.getAttribute('iframe','src'),/start=30/);
+    const tick = (origin,pos) => page.evaluate(([origin,pos])=>{
+      window.dispatchEvent(new MessageEvent('message',{source:playing.frame.contentWindow,origin,
+        data:{event:'infoDelivery',info:{duration:100,currentTime:pos}}}));
+    },[origin,pos]);
+    await tick('https://invalid.example',90);
+    assert.equal((await sent()).op,'review');
+    await tick('https://www.youtube.com',50);
+    assert.equal((await sent()).position,50);
+    await tick('https://www.youtube.com',85);
+    assert.equal((await sent()).position,85);
+    account.history['movie:316'].seen=true;
+    await reply('progress',account);
+    await page.click('#back');
+    await page.getByText('Rewatch',{exact:true}).waitFor();
+    await page.click('#account');
+    await page.getByText('Sign out').click();
+    assert.equal((await sent()).op,'logout');
+    await reply('logout',null);
+    assert.equal(await page.locator('#member').textContent(),'');
+    assert.equal(await page.getByText('Continue with Google').isVisible(),true);
+    await page.click('#list');
+    assert.equal(await page.locator('.card').count(),1);
+    assert.equal(await page.locator('.seen').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Home, keyboard, search, details, save, player frame, Back and pagination passed');
+    await page.evaluate(() => {
+      const film = films[0];
+      const video = {...film,playback:{kind:'vimeo',url:'https://vimeo.com/987654'}};
+      if (watchKey(video) !== film.id + ':vimeo:987654') throw Error('Vimeo key mismatch');
+      const hls = {...film,playback:{kind:'hls',url:'https://cdn.example.test/video.m3u8'}};
+      if (!nativeVideo(hls) || watchKey(hls)!==film.id+':hls:'+hls.playback.url) throw Error('HLS key mismatch');
+    });
+    const show = items.find(i=>i.type==='series' && i.available);
+    const episodeId = show.id+':ep:example';
+    const second = {...account, profile:{id:'other',name:'Sam',google:false},history:{[episodeId]:{position:100,duration:200,time:100}}};
+    await reply('login',second);
+    await page.click('#account');
+    assert.equal(await page.getByText('Connect Google account').isVisible(),true);
+    await page.click('#home');
+    await page.locator('#continuing .entry').click();
+    assert.equal((await sent()).op,'series');
+    await page.evaluate(show=>onAccount({op:'series',slug:show.slug,series:{...show,paid:false,
+      seasons:[{number:1,episodes:[{id:'example',title:'Fixture episode',position:1,
+        playback:{kind:'vimeo',url:'https://vimeo.com/987654'}}]}]}}),show);
+    await page.locator('#seasons .primary').click();
+    assert.match(await page.getAttribute('iframe','src'),/#t=100s/);
+    await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{source:playing.frame.contentWindow,
+      origin:'https://player.vimeo.com',data:{event:'timeupdate',data:{duration:200,seconds:170}}})));
+    assert.equal((await sent()).media,episodeId);
+    assert.equal((await sent()).owner,'other');
+    assert.deepEqual(errors,[]);
+    console.log('Browse, account isolation, Google choices, reviews, YouTube and Vimeo resume, episodes and HLS keys passed');
   } finally { await browser.close(); }
 })().catch(err => {console.error(err); process.exitCode = 1;});

@@ -84,6 +84,32 @@ pub fn saved(dir: &Path) -> Result<String> {
     })
 }
 
+pub fn series(slug: &str) -> Result<Value> {
+    if slug.is_empty()
+        || slug.len() > 200
+        || !slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err("invalid series".into());
+    }
+    let body = crate::api::Api::new()
+        .agent
+        .get(format!(
+            "https://www.jumpflix.tv/api/mobile/v1/series/{slug}"
+        ))
+        .call()?
+        .body_mut()
+        .with_config()
+        .limit(LIMIT)
+        .read_to_string()?;
+    let item: Value = serde_json::from_str(&body)?;
+    if item["slug"] != slug || item["available"] == false || !item["seasons"].is_array() {
+        return Err("unavailable".into());
+    }
+    Ok(item)
+}
+
 pub fn refresh(dir: &Path) -> Result<String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(12)))

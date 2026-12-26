@@ -1,30 +1,49 @@
-# JUMPFLIX Rust desktop preview
+# JUMPFLIX Rust desktop preview 2
 
-Unzip the entire Windows x64 archive and start **jumpflix.exe**. Keep
-**WebView2Loader.dll** next to it. This preview uses the installed Microsoft
-Edge WebView2 Runtime. It ships without a JVM or a bundled browser engine.
+One Rust client serves Windows, Linux and macOS. Rust owns authentication,
+the catalog, history and account sync. The UI uses local HTML, CSS and JS
+through Wry and the system WebView. No JVM or browser engine is bundled.
 
-Browse the guest catalog, search films and people, and keep a local list.
-Use the arrow keys and Enter, Escape to go back, and F11 for fullscreen.
-YouTube and Vimeo films use official embedded players. Other sources, paid
-titles and series open their JUMPFLIX title page in the default browser.
-Provider restrictions can still prevent playback.
+- Windows x64 — extract the whole ZIP and start jumpflix.exe. Keep
+  WebView2Loader.dll beside it. Requires Microsoft Edge WebView2 Runtime.
+- Linux x86_64 — extract the tarball and run ./Jumpflix/jumpflix. Built on
+  Ubuntu 24.04 with WebKitGTK 4.1, GTK 3 and OpenSSL 3. For Ubuntu, install
+  libwebkit2gtk-4.1-0 and xdg-utils if needed.
+- macOS — the macOS build job produces a universal Jumpflix.app for Intel
+  and Apple Silicon. Local preview builds are ad hoc signed and not notarized.
 
-Rust handles the native window, catalog API, validation and cache. Wry hosts
-the local HTML/CSS/JavaScript interface in the system WebView. The saved
-catalog and WebView profile live under the user's cache directory in
-`jumpflix-rust`. The list belongs to that profile and can be lost when
-clearing the cache. This build has no account sign-in, progress sync, XPOP,
-reviews, native HLS player or episode controls. Keep the Compose app for these.
+## Account and viewing
+
+Use Account to sign in with your JUMPFLIX email and password. Google sign-in
+and linking appear when the website advertises its desktop PKCE callback.
+The app keeps credentials and session tokens out of its cache. Sessions live
+in memory until the app closes. Sign out revokes only the desktop session.
+The guest list stays separate in the WebView profile. Clearing the app cache
+also clears that guest list. Account data stays with your JUMPFLIX account.
+
+Browse films, search titles and people, choose an episode, sync your private
+list, rate titles, publish or update public reviews, and check your stats.
+The player reports progress from 10 seconds and marks a title watched at
+85 percent. Failed progress updates can be retried with Sync account during
+this session. XPOP comes from server activity. The app gives 5 points per
+watched item, 15 per rating, 25 per review and 10 per approved contribution
+unit. Editing an existing rating or review adds no extra points.
+
+YouTube and Vimeo use provider frames. HLS and direct sources play in the
+local video element where supported. Other sources and paid films open the
+JUMPFLIX title page in the browser. The app cannot monitor external playback.
+Use arrow keys and Enter, Escape to go back, and F11 for fullscreen.
 
 ## Development
 
-From this directory on Windows with Rust x86_64-pc-windows-gnu and MinGW,
-run `./package.ps1`. It builds the release executable and stages the x64
-loader from the locked webview2-com-sys crate. The ZIP is written to
-`../build/rust-preview`. Linux and macOS builds are unverified.
+Run `cargo test --locked --release` for the local account API fixtures and
+catalog checks. No test credentials or production writes are needed.
+On Windows x64 with Rust GNU and MinGW run `./package.ps1`. On Linux install
+libwebkit2gtk-4.1-dev, libgtk-3-dev, libssl-dev, pkg-config and a C compiler.
+On macOS install Xcode command line tools and both Rust apple-darwin targets.
+Run `bash package.sh` on Linux or macOS. Artifacts go to `../build/rust-accounts`.
+The GitHub workflow builds all three OS targets from desktop-rust.
 
-- `cargo test --release --locked` covers catalog validation and navigation rules.
 - Optional UI smoke test with Playwright and Chromium available to Node:
   `node test-ui.cjs`. Set CHROMIUM to override the test browser executable.
   This checks player frame creation without streaming a film.
@@ -43,3 +62,7 @@ JUMPFLIX client source is licensed under GPL-3.0-only. See LICENSE.
 Bebas Neue is distributed under the SIL Open Font License (BebasNeue-OFL.txt).
 Microsoft WebView2Loader.dll is supplied with the WebView2 SDK by Microsoft.
 Branding, artwork and film rights remain with their respective owners.
+
+HLS playback uses the light distribution of hls.js 1.7.4 from the same
+dependency as Compose Desktop. The unmodified browser script is under
+vendor and is compressed at build time. See hls-LICENSE.txt for notices.

@@ -1,14 +1,30 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/player.js"></script></head>
 <body>
 <header>
 <div class="brand"><img src="/popcorn.png" alt="">JUMPFLIX</div>
-<nav aria-label="Browse"><button id="home">Home</button><button id="search">Search</button><button id="list">My list</button></nav>
+<nav aria-label="Browse"><button id="home">Home</button><button id="search">Search</button><button id="list">My list</button><button id="account">Account</button></nav>
+<span id="points" hidden></span>
 <button id="full" aria-label="Toggle fullscreen" title="Fullscreen (F11)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
 </header>
-<main><section id="hero" hidden></section>
+<main>
+<section id="profile" hidden>
+<form id="signin" autocomplete="off">
+<small>JUMPFLIX ACCOUNT</small><h1>Sign in</h1>
+<p>Sync your list, viewing history and XPOP.</p>
+<label>Email<input id="email" type="email" required maxlength="320" autocomplete="off"></label>
+<label>Password<input id="password" type="password" required maxlength="1024" autocomplete="off"></label>
+<button class="primary" type="submit">Sign in</button>
+<button type="button" id="google" hidden>Continue with Google</button>
+<p>Closing this app signs you out on this computer.</p>
+</form>
+<div id="member"></div>
+<button id="cancel" hidden>Cancel Google sign-in</button>
+</section>
+<div id="notice" role="status" hidden></div><section id="hero" hidden></section>
+<section hidden id="extra"></section><section id="continuing" hidden></section>
 <section id="browse"><input type="search" id="query" placeholder="Search films, athletes and filmmakers" aria-label="Search films, athletes and filmmakers" hidden>
 <h2 id="heading">Loading films…</h2><div id="grid"></div><button hidden id="more">Show more</button></section>
 </main>

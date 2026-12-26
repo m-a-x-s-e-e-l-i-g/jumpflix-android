@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod account;
+#[cfg(test)]
+mod account_tests;
+mod api;
 mod catalog;
+mod history;
+mod oauth;
 mod window;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
