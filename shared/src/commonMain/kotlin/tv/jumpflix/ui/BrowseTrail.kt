@@ -2,7 +2,7 @@
 package tv.jumpflix.ui
 
 /** String routes survive recreation without retaining full catalog objects. */
-internal data class BrowseTrail(val routes: List<String> = emptyList()) {
+data class BrowseTrail(val routes: List<String> = emptyList()) {
     val person: String? get() = routes.lastOrNull()?.takeIf { it.startsWith("person:") }?.removePrefix("person:")
     val film: String? get() = routes.lastOrNull()?.takeIf { it.startsWith("film:") }?.removePrefix("film:")
     fun openPerson(currentFilm: String?, key: String): BrowseTrail {

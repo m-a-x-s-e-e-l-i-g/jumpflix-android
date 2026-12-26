@@ -12,11 +12,137 @@ import org.junit.Test
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.rules.TemporaryFolder
 import kotlin.test.*
 import tv.jumpflix.data.*
 
 class DesktopBrowseTest {
     @get:Rule val ui = createComposeRule()
+    @get:Rule val cache = TemporaryFolder()
+
+    private fun title() = fixture().visibleItems.first { !it.paid && it.type == "movie" && it.playback?.kind == "youtube" }
+        .copy(id = "movie:314", title = "Fixture movie", description = "Fixture", creators = listOf("André West"), starring = emptyList())
+
+    @Test fun `soundtrack search and credits lead to profile and back to the same search`() {
+        MockWebServer().use { server ->
+            val film = title()
+            val other = film.copy(id = "movie:315", title = "Other film", creators = emptyList(), starring = listOf("Andre West"))
+            val account = DesktopAccount(server.url("/").toString().trimEnd('/'), "public", cache.root)
+            server.enqueue(MockResponse().setBody("""[{"id":1,"video_id":314,"song":{"title":"O Mar Apaga","artist":"Example"}}]"""))
+            server.enqueue(MockResponse().setBody("""[{"instagram_handles":["@example"]}]"""))
+            val catalog = Catalog(listOf(film, other), "fixture")
+            var link = ""
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Unexpected") }, false, {}, { link = it },
+                account = account, musicRepository = account.music) }
+            ui.onNodeWithText("Search").performClick()
+            ui.onNodeWithTag("desktop-search").performTextInput("mar apaga example")
+            ui.waitUntilExactlyOneExists(hasTestTag("poster-movie:314"), 10000)
+            ui.onNodeWithTag("poster-movie:315").assertDoesNotExist()
+            ui.onNodeWithTag("poster-movie:314").performClick()
+            ui.onNodeWithText("André West").performScrollTo().performClick()
+            ui.onNodeWithText("Creator & athlete", substring = true).assertExists()
+            ui.waitUntil(10000) { server.requestCount == 2 }
+            ui.waitUntilExactlyOneExists(hasText("@example"), 10000)
+            ui.onNodeWithText("@example").performClick()
+            assertEquals("https://www.instagram.com/example/", link)
+            ui.onNodeWithText("Creator & athlete", substring = true).assertExists()
+            ui.onNodeWithTag("poster-movie:314").performClick()
+            ui.onNodeWithText("Back").performKeyInput { pressKey(Key.Escape) }
+            ui.waitUntilExactlyOneExists(hasText("@example"), 10000)
+            ui.onNodeWithText("Back").performKeyInput { pressKey(Key.Escape) }
+            ui.onNodeWithText("Watch film").assertExists()
+            ui.onNodeWithText("Back").performClick()
+            ui.onNodeWithTag("desktop-search").assertTextContains("mar apaga example")
+            ui.onNodeWithText("People").performClick()
+            ui.onNodeWithTag("desktop-search").performTextReplacement("andre")
+            ui.onNodeWithText("André West").performClick()
+            ui.onNodeWithText("Created by").assertExists()
+            ui.onNodeWithText("Back").performClick()
+            ui.onNodeWithTag("desktop-search").assertTextContains("andre")
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun `guest reviews retry and paginate without account credentials`() {
+        MockWebServer().use { server ->
+            val account = DesktopAccount(server.url("/").toString().trimEnd('/'), "public", cache.root)
+            fun page(ids: IntProgression) = ids.joinToString(",", "[", "]") { id ->
+                """{"id":$id,"media_id":314,"body":"Review $id","author_name":"Author","updated_at":"2026-01-01T10:00:00Z"}"""
+            }
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setBody(page(11 downTo 1)))
+            server.enqueue(MockResponse().setBody(page(1..1)))
+            val catalog = Catalog(listOf(title()), "fixture")
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Unexpected") }, false, {}, {}, account = account) }
+            ui.onNodeWithText("Search").performClick()
+            ui.onNodeWithTag("poster-movie:314").performClick()
+            ui.onNodeWithText("Reviews").performClick()
+            ui.waitUntilExactlyOneExists(hasText("Retry reviews"), 10000)
+            ui.onNodeWithText("Retry reviews").performClick()
+            ui.waitUntilExactlyOneExists(hasText("Review 11"), 10000)
+            ui.onNodeWithText("Sign in to rate or review").assertIsDisplayed()
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More reviews"))
+            ui.onNodeWithText("More reviews").performClick()
+            ui.waitUntil(10000) { server.requestCount == 3 }
+            ui.waitUntilDoesNotExist(hasText("More reviews"), 10000)
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Review 1"))
+            repeat(3) { index ->
+                val request = server.takeRequest()
+                assertNull(request.getHeader("Authorization"))
+                assertEquals("eq.314", request.requestUrl?.queryParameter("media_id"))
+                if (index == 2) assertContains(request.requestUrl?.queryParameter("or").orEmpty(), "id.lt.2")
+            }
+        }
+    }
+
+    @Test fun `viewer can rate and review with retry and no duplicate points for edits`() {
+        MockWebServer().use { server ->
+            val account = DesktopAccount(server.url("/").toString().trimEnd('/'), "public", cache.root)
+            server.loginResponses()
+            kotlinx.coroutines.runBlocking { account.signIn("a@example.test", "password") }
+            repeat(3) { server.enqueue(MockResponse().setBody("[]")) }
+            server.enqueue(MockResponse().setResponseCode(204))
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(204))
+            server.enqueue(MockResponse().setBody("""[{"id":5,"media_id":314,"body":"Public text","updated_at":"2026-01-01T10:00:00Z"}]"""))
+            server.enqueue(MockResponse().setResponseCode(204))
+            server.enqueue(MockResponse().setBody("""[{"id":5,"media_id":314,"body":"Edited text","updated_at":"2026-01-02T10:00:00Z"}]"""))
+            val catalog = Catalog(listOf(title()), "fixture")
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Unexpected") }, false, {}, {}, account = account) }
+            ui.onNodeWithText("Search").performClick()
+            ui.onNodeWithTag("poster-movie:314").performClick()
+            ui.onNodeWithText("Reviews").performClick()
+            ui.onNodeWithText("Rate & review").assertIsDisplayed()
+            ui.waitUntil(10000) { server.requestCount >= 6 }
+            ui.waitUntilExactlyOneExists(hasText("No reviews yet.", substring = true), 10000)
+            ui.onNodeWithText("Rate & review").performClick()
+            ui.waitUntilExactlyOneExists(hasText("Save rating"), 10000)
+            screenshot("desktop-review-editor")
+            ui.onNodeWithText("9").performClick()
+            ui.onNodeWithText("Save rating").performClick()
+            ui.waitUntil(10000) { account.summary?.total == 40L }
+            ui.onNodeWithText("Your review").performTextInput("Public text")
+            ui.onNodeWithText("Post review").performScrollTo().performClick()
+            ui.waitUntilExactlyOneExists(hasText("Could not save", substring = true), 10000)
+            ui.onNodeWithText("Your review").assertTextContains("Public text")
+            ui.onNodeWithText("Post review").performClick()
+            ui.waitUntil(10000) { account.summary?.total == 65L && server.requestCount == 12 }
+            ui.onNodeWithText("Your review").performTextReplacement("Edited text")
+            ui.onNodeWithText("Save review").performScrollTo().performClick()
+            ui.waitUntil(10000) { server.requestCount == 14 && !account.busy }
+            ui.onNodeWithText("Hide rating & review").performScrollTo().performClick()
+            ui.waitUntilExactlyOneExists(hasText("Edited text"), 10000)
+            ui.onNodeWithText("Edited text").assertIsDisplayed()
+            assertEquals(65L, account.summary?.total)
+            repeat(12) { server.takeRequest() }
+            val edit = server.takeRequest()
+            assertEquals("Bearer access", edit.getHeader("Authorization"))
+            assertEquals("user_id,media_id", edit.requestUrl?.queryParameter("on_conflict"))
+            assertContains(edit.body.readUtf8(), "Edited text")
+        }
+    }
 
     @Test fun `TV keyboard navigation searches opens a title and goes back`() {
         val catalog = fixture()

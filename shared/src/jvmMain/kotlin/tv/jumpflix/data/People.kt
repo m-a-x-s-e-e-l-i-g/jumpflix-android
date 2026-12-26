@@ -16,7 +16,7 @@ fun personSlug(name: String): String = Normalizer.normalize(name, Normalizer.For
 
 fun personKey(name: String): String = personSlug(name).ifBlank { "~${name.trim().lowercase(Locale.ROOT)}" }
 
-internal fun peopleSearchTerms(query: String): List<String> = if (query.isBlank()) emptyList()
+fun peopleSearchTerms(query: String): List<String> = if (query.isBlank()) emptyList()
     else query.trim().split(personWords).map { personKey(it).removePrefix("~") }
 
 data class Person(val key: String, val name: String, val created: Set<String>, val featured: Set<String>) {
@@ -28,7 +28,7 @@ data class Person(val key: String, val name: String, val created: Set<String>, v
     }
     fun matches(query: String): Boolean = matches(peopleSearchTerms(query))
     // The index key already contains the canonical normalized name.
-    internal fun matches(terms: List<String>): Boolean = terms.all { key.removePrefix("~").contains(it) }
+    fun matches(terms: List<String>): Boolean = terms.all { key.removePrefix("~").contains(it) }
 }
 
 fun buildPeopleIndex(items: List<CatalogItem>): List<Person> {
@@ -51,7 +51,7 @@ fun buildPeopleIndex(items: List<CatalogItem>): List<Person> {
 
 data class PersonLinks(val instagram: List<String> = emptyList(), val error: String? = null)
 
-internal fun parsePersonLinks(json: String): PersonLinks {
+fun parsePersonLinks(json: String): PersonLinks {
     val rows = JSONArray(json)
     val handles = rows.optJSONObject(0)?.optJSONArray("instagram_handles") ?: return PersonLinks()
     return PersonLinks((0 until handles.length()).mapNotNull { index ->

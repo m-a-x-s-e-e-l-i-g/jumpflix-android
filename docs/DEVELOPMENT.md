@@ -188,6 +188,21 @@ website.
   before clearing the pending position. A failed write keeps **Resume**.
   The local XPOP counter only advances for a newly recorded watch.
 
+## Desktop discovery and reviews in Alpha 31
+
+The desktop app and Android clients share the public music, profile and review
+repositories. Android supplies app-specific cache locations through factories.
+Desktop stores music and public social links under its platform cache directory.
+The first visit to Search loads saved song credits and refreshes the index once
+per session. Film searches and profiles still work from the catalog when the
+network is unavailable. Use **People** for creator and athlete results and
+**Titles** for films, series and soundtrack matches.
+
+On desktop, **Reviews** opens a dedicated screen. The public feed loads without
+a session. Opening **Rate & review** loads the signed-in viewer's score and
+review separately. Only the save buttons submit changes. Failed saves keep the
+draft on screen for retry. Closing the screen discards unsaved edits.
+
 ## XPOP
 
 The Account screen displays the current total and its watching, rating, review,

@@ -62,13 +62,19 @@ class XpopApi(private val baseUrl: String, private val publicKey: String,
         return watched
     }
 
-    fun details(session: AuthSession, itemId: String): MediaAccountState {
+    fun feedback(session: AuthSession, itemId: String): MediaAccountState {
         val numeric = itemId.substringAfter(':').toLong().also { require(it > 0) }
         val ratings = JSONArray(request(session, "ratings", own(session, numeric) + ("select" to "rating")))
         val reviews = JSONArray(request(session, "reviews", own(session, numeric) + ("select" to "body")))
+        return MediaAccountState(session.profile.id, itemId, loaded = true, rating = ratings.optJSONObject(0)?.getInt("rating"),
+            review = reviews.optJSONObject(0)?.optString("body").orEmpty())
+    }
+
+    fun details(session: AuthSession, itemId: String): MediaAccountState {
+        val feedback = feedback(session, itemId)
         val watches = JSONArray(request(session, "watch_history", own(session) + mapOf("select" to "media_id", "media_id" to "like.$itemId*", "is_watched" to "eq.true", "status" to "eq.active")))
         val watched = (0 until watches.length()).map { watches.getJSONObject(it).getString("media_id") }.filter { it == itemId || it.startsWith("$itemId:") }.toSet()
-        return MediaAccountState(session.profile.id, itemId, loaded = true, rating = ratings.optJSONObject(0)?.getInt("rating"), review = reviews.optJSONObject(0)?.optString("body").orEmpty(), watched = watched)
+        return feedback.copy(watched = watched)
     }
 
     /** Idempotent upserts; editing an existing rating/review never adds another row. */

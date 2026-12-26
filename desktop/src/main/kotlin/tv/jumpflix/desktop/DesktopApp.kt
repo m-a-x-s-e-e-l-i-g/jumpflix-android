@@ -55,7 +55,7 @@ internal fun DesktopApp(repository: CatalogClient, account: DesktopAccount, full
         catch (failure: Exception) { error = failure.message ?: "Could not refresh the catalog." }
         finally { loading = false }
     }
-    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account)
+    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account, musicRepository = account.music)
 }
 
 private enum class Destination(val label: String, val icon: ImageVector) {
@@ -66,7 +66,7 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, refresh: () -> Unit,
     series: suspend (String) -> CatalogItem, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit,
     player: (@Composable (DesktopPlayback) -> Unit)? = null,
-    account: DesktopAccount = remember { DesktopAccount.configured() }) {
+    account: DesktopAccount = remember { DesktopAccount.configured() }, musicRepository: MusicSearchRepository? = null) {
     val font = FontFamily(Font(Res.font.noto_sans))
     val wordmark = FontFamily(Font(Res.font.bebas_neue))
     JumpflixMaterialTheme(font) {
@@ -83,18 +83,58 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         var detailError by remember { mutableStateOf<String?>(null) }
         var detailAttempt by remember { mutableIntStateOf(0) }
         val visible = remember(catalog) { catalog?.visibleItems.orEmpty() }
-        LaunchedEffect(selected?.id, destination, playback) {
+        val people = remember(visible) { buildPeopleIndex(visible).associateBy { it.key } }
+        var trail by remember { mutableStateOf(BrowseTrail()) }
+        var reviews by remember { mutableStateOf(false) }
+        var peopleMode by remember { mutableStateOf(false) }
+        var music by remember { mutableStateOf(emptyMap<String, List<MusicCredit>>()) }
+        var musicAttempt by remember { mutableIntStateOf(0) }
+        var musicLoading by remember { mutableStateOf(false) }
+        var musicError by remember { mutableStateOf(false) }
+        LaunchedEffect(destination) {
+            if (destination == Destination.Search && musicAttempt == 0) musicAttempt++
+        }
+        LaunchedEffect(musicAttempt) {
+            if (musicAttempt == 0 || musicRepository == null) return@LaunchedEffect
+            musicLoading = true
+            musicError = false
+            try {
+                if (music.isEmpty()) music = musicRepository.saved().orEmpty()
+                music = musicRepository.refresh()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { musicError = true }
+            finally { musicLoading = false }
+        }
+        fun navigate(entry: Destination) {
+            destination = entry
+            selected = null
+            reviews = false
+            trail = BrowseTrail()
+        }
+        fun back() {
+            if (reviews) { reviews = false; return }
+            trail = trail.back()
+            selected = visible.firstOrNull { it.id == trail.film }
+        }
+        val person = people[trail.person]
+        LaunchedEffect(selected?.id, destination, playback, trail, reviews) {
             editingText = false
-            if (selected == null && playback == null) navigationFocus.getValue(destination).requestFocus()
+            if (selected == null && playback == null && person == null) navigationFocus.getValue(destination).requestFocus()
         }
         // A refresh can remove a previously selected title, just as on Android.
-        LaunchedEffect(visible) { if (selected != null && visible.none { it.id == selected?.id }) selected = null }
+        LaunchedEffect(visible) {
+            if ((selected != null && visible.none { it.id == selected?.id }) ||
+                (trail.person != null && person == null)) navigate(destination)
+        }
         LaunchedEffect(selected?.id, detailAttempt) {
             val item = selected
             detailError = null
             detailLoading = item?.type == "series"
             if (item?.type == "series") {
-                try { selected = series(item.slug).takeIf { it.available } }
+                try {
+                    val updated = series(item.slug)
+                    if (updated.available) selected = updated else navigate(destination)
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { detailError = "Episodes could not be loaded." }
                 finally { detailLoading = false }
@@ -112,13 +152,13 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                 Key.F11 -> { toggleFullscreen(); true }
                 Key.Escape -> when {
                     playback != null -> { playback = null; true }
-                    selected != null -> { selected = null; true }
+                    selected != null || person != null -> { back(); true }
                     destination != Destination.Home -> { destination = Destination.Home; true }
                     fullscreen -> { toggleFullscreen(); true }
                     else -> false
                 }
-                Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
-                Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+                Key.DirectionUp -> if (editingText && reviews) false else focus.moveFocus(FocusDirection.Up)
+                Key.DirectionDown -> if (editingText && reviews) false else focus.moveFocus(FocusDirection.Down)
                 Key.DirectionLeft -> if (editingText) false else focus.moveFocus(FocusDirection.Left)
                 Key.DirectionRight -> if (editingText) false else focus.moveFocus(FocusDirection.Right)
                 else -> false
@@ -165,17 +205,27 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     BrandMark(painterResource(Res.drawable.mascot), wordmark, Modifier.padding(vertical = 20.dp), compact = true)
                     Destination.entries.forEach { entry ->
                         TvButton(entry.label, entry.icon, Modifier.fillMaxWidth().focusRequester(navigationFocus.getValue(entry)),
-                            active = destination == entry && selected == null) { destination = entry; selected = null }
+                            active = destination == entry && selected == null && person == null) { navigate(entry) }
                     }
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 30", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 31", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
                     when {
-                        item != null -> Details(item, detailLoading, detailError, { selected = null }, { detailAttempt++ }, open,
+                        person != null -> key(person.key) {
+                            DesktopProfile(person, visible, account, ::back, open) { film ->
+                                trail = trail.openFilm(film.id)
+                                selected = film
+                            }
+                        }
+                        item != null && reviews -> key(item.id, account.profile?.id) {
+                            DesktopReviews(item, account, ::back, { navigate(Destination.Account) }) { editingText = it }
+                        }
+                        item != null -> Details(item, detailLoading, detailError, ::back, { detailAttempt++ }, open,
+                            { reviews = true }, { trail = trail.openPerson(item.id, personKey(it)) },
                             account, { scope.launch {
                                 account.toggle(item.id)
                                 account.error?.let { snackbar.showSnackbar(it) }
@@ -220,16 +270,41 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                             else { Text(error ?: "Please check your connection.", color = Muted); TvButton("Retry", Icons.Outlined.Refresh, onClick = refresh) }
                         }
                         destination == Destination.Search -> Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            PageHeading("Search")
-                            OutlinedTextField(query, { query = it }, label = { Text("Film, filmmaker or athlete") }, singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("desktop-search").onFocusChanged { editingText = it.isFocused })
-                            val terms = remember(query) { catalogSearchTerms(query) }
-                            val results = remember(visible, terms) { visible.filter { it.matches(terms) } }
-                            Text("${results.size} titles", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            if (results.isEmpty()) Text("No films found. Try another name.", color = Muted)
-                            LazyVerticalGrid(GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
-                                contentPadding = PaddingValues(6.dp), modifier = Modifier.testTag("desktop-results")) {
-                                items(results, key = { it.id }) { film -> DesktopPoster(film, watched = film.id in account.watched) { selected = film } }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(query, { query = it }, singleLine = true,
+                                    label = { Text(if (peopleMode) "Creator or athlete" else "Film, person, or song") },
+                                    modifier = Modifier.weight(1f).testTag("desktop-search").onFocusChanged { editingText = it.isFocused })
+                                TvButton("Titles", active = !peopleMode) { peopleMode = false }
+                                TvButton("People", active = peopleMode) { peopleMode = true }
+                            }
+                            if (peopleMode) {
+                                val matches = remember(people, query) {
+                                    val terms = peopleSearchTerms(query)
+                                    people.values.filter { it.matches(terms) }
+                                }
+                                Text("${matches.size} people", color = Muted)
+                                LazyVerticalGrid(GridCells.Adaptive(245.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(matches, key = { it.key }) { result ->
+                                        TvButton(result.name, Icons.Outlined.Person) { trail = trail.openPerson(null, result.key) }
+                                    }
+                                }
+                            } else {
+                                val results = remember(visible, query, music) {
+                                    val terms = catalogSearchTerms(query)
+                                    visible.filter { it.matches(terms, music[it.id].orEmpty()) }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("${results.size} titles", color = Muted)
+                                    if (musicLoading) Text("Loading song credits…", color = Muted)
+                                    if (musicError) TvButton("Retry songs") { musicAttempt++ }
+                                }
+                                if (results.isEmpty() && !musicLoading) Text("No films found. Try another name.", color = Muted)
+                                LazyVerticalGrid(GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(6.dp),
+                                    modifier = Modifier.testTag("desktop-results")) {
+                                    items(results, key = { it.id }) { film -> DesktopPoster(film, watched = film.id in account.watched) { selected = film } }
+                                }
                             }
                         }
                         else -> Home(visible, account.watched, account.progress) { selected = it }
@@ -308,7 +383,8 @@ private fun Artwork(film: CatalogItem, modifier: Modifier, wide: Boolean = false
 
 @Composable
 private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: () -> Unit, retry: () -> Unit,
-    open: (String) -> Unit, account: DesktopAccount, toggleSaved: () -> Unit, markWatched: (String) -> Unit,
+    open: (String) -> Unit, reviews: () -> Unit, profile: (String) -> Unit,
+    account: DesktopAccount, toggleSaved: () -> Unit, markWatched: (String) -> Unit,
     play: (DesktopPlayback) -> Unit) {
     val first = remember(film.id) { FocusRequester() }
     val seasons = film.availableSeasons
@@ -335,8 +411,6 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                 Artwork(film, Modifier.width(185.dp).aspectRatio(2f / 3f))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     PageHeading(film.title, film.metadata)
-                    if (film.creators.isNotEmpty()) Text(film.creators.joinToString(" · "), color = Ink)
-                    if (film.starring.isNotEmpty()) Text(film.starring.joinToString(" · "), color = Muted)
                     if (choice != null) {
                         TvButton(choice.label, Icons.Outlined.PlayArrow, active = true) {
                             playEpisode(choice.season, choice.episode, choice.startSeconds)
@@ -360,8 +434,9 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                             } else open(url)
                         }
                     }
-                    if (account.profile != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvButton("Reviews", Icons.Outlined.Star, onClick = reviews)
+                        if (account.profile != null) {
                             val saved = film.id in account.saved
                             OutlinedIconButton(onClick = toggleSaved, enabled = !account.busy) {
                                 Icon(if (saved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -373,6 +448,9 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                                     enabled = !seen && !account.busy) { markWatched(watchKey(film.id, film.playback)) }
                             }
                         }
+                    }
+                    if (film.rating != null && film.ratingCount > 0) {
+                        Text("Bangerometer  ${"%.1f".format(film.rating)}  ·  ${film.ratingCount} ratings", color = Muted)
                     }
                     if (film.description.isNotBlank()) Text(film.description, color = Muted, style = MaterialTheme.typography.bodyLarge)
                 }
@@ -413,6 +491,56 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                     }
                 }
             }
+        }
+        if (film.creators.isNotEmpty()) item { CreditRow("Created by", film.creators, profile) }
+        if (film.starring.isNotEmpty()) item { CreditRow("Featuring", film.starring, profile) }
+    }
+}
+
+@Composable
+private fun CreditRow(label: String, names: List<String>, profile: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, color = Muted)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(names.filter(String::isNotBlank).distinctBy(::personKey)) { name ->
+                TvButton(name, Icons.Outlined.Person, Modifier.widthIn(max = 300.dp)) { profile(name) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopProfile(person: Person, films: List<CatalogItem>, account: DesktopAccount,
+    back: () -> Unit, open: (String) -> Unit, select: (CatalogItem) -> Unit) {
+    val first = remember { FocusRequester() }
+    var retry by remember { mutableIntStateOf(0) }
+    val linkState = produceState(PersonLinks(), retry) {
+        value = account.people.links(person.key, force = retry > 0)
+    }
+    val links = linkState.value
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = PaddingValues(vertical = 28.dp)) {
+        item {
+            Column(Modifier.padding(horizontal = 30.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                TvButton("Back", Icons.AutoMirrored.Outlined.ArrowBack, Modifier.focusRequester(first), onClick = back)
+                PageHeading(person.name, "${person.role}  ·  ${person.titles.size} " +
+                    if (person.titles.size == 1) "title" else "titles")
+                if (links.instagram.isNotEmpty() || links.error != null) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(links.instagram) { handle ->
+                            TvButton("@$handle", Icons.AutoMirrored.Outlined.OpenInNew) { open("https://www.instagram.com/$handle/") }
+                        }
+                        if (links.error != null) item { TvButton("Retry social links") { retry++ } }
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { first.requestFocus() }
+        }
+        if (person.created.isNotEmpty()) item {
+            FilmRow("Created by", films.filter { it.id in person.created }, account.watched, select)
+        }
+        if (person.featured.isNotEmpty()) item {
+            FilmRow("Featuring", films.filter { it.id in person.featured }, account.watched, select)
         }
     }
 }

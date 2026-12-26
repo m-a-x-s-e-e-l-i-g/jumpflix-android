@@ -38,6 +38,11 @@ as a fallback. Desktop sign-in lasts for the current app session and includes
 XPOP totals, My list, Continue watching and watched badges. Daily picks skip watched films.
 Google sign-in appears when the website supports desktop callbacks.
 
+The Alpha 31 desktop source adds song and soundtrack artist search. Choose
+**People** in Search or select a creator or athlete on a title to explore their
+filmography. Open **Reviews** to read public reviews as a guest. Sign in and
+choose **Rate & review** to give a score out of 10 or post and edit a public review.
+
 ## A look inside
 
 <table>

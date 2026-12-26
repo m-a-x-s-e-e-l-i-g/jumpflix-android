@@ -11,12 +11,12 @@ data class ReviewPage(val reviews: List<MediaReview>, val next: ReviewCursor?)
 data class ReviewFeed(val reviews: List<MediaReview> = emptyList(), val next: ReviewCursor? = null,
     val loading: Boolean = false, val loaded: Boolean = false, val error: String? = null)
 
-internal fun reviewMediaId(itemId: String): Long {
+fun reviewMediaId(itemId: String): Long {
     require(itemId.matches(Regex("(?:movie|series):[1-9][0-9]*"))) { "Invalid review title." }
     return itemId.substringAfter(':').toLong()
 }
 
-internal fun parseReviews(text: String, mediaId: Long, pageSize: Int): ReviewPage {
+fun parseReviews(text: String, mediaId: Long, pageSize: Int): ReviewPage {
     val rows = JSONArray(text)
     val reviews = (0 until rows.length()).mapNotNull { index ->
         val row = rows.optJSONObject(index) ?: return@mapNotNull null
@@ -33,5 +33,5 @@ internal fun parseReviews(text: String, mediaId: Long, pageSize: Int): ReviewPag
     return ReviewPage(page, cursor)
 }
 
-internal fun ReviewFeed.accept(page: ReviewPage, reset: Boolean): ReviewFeed = ReviewFeed(
+fun ReviewFeed.accept(page: ReviewPage, reset: Boolean): ReviewFeed = ReviewFeed(
     reviews = (if (reset) page.reviews else reviews + page.reviews).distinctBy { it.id }, next = page.next, loaded = true)

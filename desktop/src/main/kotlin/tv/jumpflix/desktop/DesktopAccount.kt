@@ -3,6 +3,7 @@ package tv.jumpflix.desktop
 
 import androidx.compose.runtime.*
 import com.sun.net.httpserver.HttpServer
+import java.io.File
 import java.net.InetSocketAddress
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -12,6 +13,7 @@ import org.json.JSONObject
 import tv.jumpflix.auth.*
 import tv.jumpflix.data.*
 import tv.jumpflix.xpop.WatchedItem
+import tv.jumpflix.xpop.MediaAccountState
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tv.jumpflix.xpop.XpopApi
@@ -55,7 +57,10 @@ internal class DesktopCallback : AutoCloseable {
 }
 
 // One account per running app. Never write desktop credentials or tokens to disk.
-internal class DesktopAccount(private val origin: String, publicKey: String) {
+internal class DesktopAccount(private val origin: String, publicKey: String, cache: File = cacheDirectory()) {
+    val reviews = ReviewRepository(origin, publicKey)
+    val people = PersonRepository(File(cache, "people"), origin, publicKey)
+    val music = MusicSearchRepository(File(cache, "music-search-v1.json"), origin, publicKey)
     suspend fun googleAvailable() = origin.startsWith("https://") && supportsGoogle()
     private val api = AuthApi(origin, publicKey)
     private val xpop = XpopApi(origin, publicKey)
@@ -142,6 +147,34 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
         check(renewed.profile.id == owner && session === current)
         session = renewed
         return renewed
+    }
+
+    suspend fun feedback(owner: String, itemId: String): MediaAccountState = writes.withLock {
+        val current = validSession(owner)
+        withContext(Dispatchers.IO) { xpop.feedback(current, itemId) }
+    }
+
+    suspend fun saveFeedback(previous: MediaAccountState, rating: Int? = null, review: String? = null): MediaAccountState {
+        val owner = requireNotNull(previous.ownerId)
+        require(previous.loaded && ((rating != null) xor (review != null)))
+        check(!busy && owner == profile?.id)
+        val id = reviewMediaId(previous.itemId)
+        busy = true
+        try {
+            return writes.withLock {
+                val current = validSession(owner)
+                if (rating != null) {
+                    withContext(Dispatchers.IO) { xpop.saveRating(current, id, rating) }
+                    if (previous.rating == null) summary = summary?.let { it.copy(ratings = it.ratings + 1) }
+                    previous.copy(rating = rating)
+                } else {
+                    val body = requireNotNull(review).trim()
+                    withContext(Dispatchers.IO) { xpop.saveReview(current, id, body) }
+                    if (previous.review.isBlank()) summary = summary?.let { it.copy(reviews = it.reviews + 1) }
+                    previous.copy(review = body)
+                }
+            }
+        } finally { busy = false }
     }
 
     suspend fun toggle(id: String) {

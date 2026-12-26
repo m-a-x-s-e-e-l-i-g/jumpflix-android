@@ -60,7 +60,7 @@ fun main() = application {
         val repository = remember {
             CatalogClient(File(cacheDirectory(), "catalog-v1.json"),
                 { requireNotNull(Thread.currentThread().contextClassLoader.getResourceAsStream("catalog-seed.json")).bufferedReader().use { it.readText() } },
-                "https://www.jumpflix.tv", "Jumpflix-Desktop/0.1.0-alpha30")
+                "https://www.jumpflix.tv", "Jumpflix-Desktop/0.1.0-alpha31")
         }
         DesktopApp(repository, account, fullscreen = state.placement == WindowPlacement.Fullscreen,
             toggleFullscreen = {
