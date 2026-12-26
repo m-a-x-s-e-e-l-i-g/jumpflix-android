@@ -20,6 +20,11 @@ import java.util.UUID
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import tv.jumpflix.data.PlaybackSource
 
@@ -44,6 +49,15 @@ internal fun providerEmbed(source: PlaybackSource): String? {
     }
 }
 
+private val playerProbe = OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).followRedirects(false).build()
+
+// Do not display a website error page while the player route is unavailable.
+internal suspend fun websitePlayerAvailable(url: URI) = withContext(Dispatchers.IO) {
+    try {
+        playerProbe.newCall(Request.Builder().url(url.toASCIIString()).head().build()).execute().use { it.isSuccessful }
+    } catch (_: java.io.IOException) { false }
+}
+
 @Composable
 internal fun EmbeddedVideo(playback: DesktopPlayback) {
     var ready by remember(playback) { mutableStateOf(false) }
@@ -61,7 +75,10 @@ internal fun EmbeddedVideo(playback: DesktopPlayback) {
     }
     LaunchedEffect(view) {
         val engine = view ?: return@LaunchedEffect
-        delay(5_000)
+        if (websitePlayerAvailable(playback.websiteUrl)) {
+            engine.setUrl(playback.websiteUrl.toASCIIString())
+            delay(5_000)
+        }
         if (!ready && error == null) page?.let { engine.setUrl(it.url) }
         delay(15_000)
         if (!ready && error == null) error = "The video player could not start. Try opening the video in your browser."
@@ -92,7 +109,6 @@ internal fun EmbeddedVideo(playback: DesktopPlayback) {
                                 }
                             }
                         }
-                        setUrl(playback.websiteUrl.toASCIIString())
                     }.also { view = it }
                 } catch (_: Exception) {
                     error = "Could not start the system video player."

@@ -88,8 +88,9 @@ internal fun MediaAccountControls(item: CatalogItem, state: MediaAccountState, s
             return@Column
         }
         if (!state.loaded) {
-            if (state.error == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
-            else { Text(state.error, color = MaterialTheme.colorScheme.error); XpopAction("Retry account activity", tv, action = retry) }
+            val error = state.error
+            if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+            else { Text(error, color = MaterialTheme.colorScheme.error); XpopAction("Retry account activity", tv, action = retry) }
             return@Column
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error); XpopAction("Reload saved activity", tv, !state.busy, action = retry) }

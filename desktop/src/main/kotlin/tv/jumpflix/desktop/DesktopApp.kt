@@ -58,13 +58,14 @@ internal fun DesktopApp(repository: CatalogClient, fullscreen: Boolean, toggleFu
 }
 
 private enum class Destination(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), About("About", Icons.Outlined.Info),
+    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Account("Account", Icons.Outlined.Person), About("About", Icons.Outlined.Info),
 }
 
 @Composable
 internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, refresh: () -> Unit,
     series: suspend (String) -> CatalogItem, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit,
-    player: @Composable (DesktopPlayback) -> Unit = { EmbeddedVideo(it) }) {
+    player: @Composable (DesktopPlayback) -> Unit = { EmbeddedVideo(it) },
+    account: DesktopAccount = remember { DesktopAccount.configured() }) {
     val font = FontFamily(Font(Res.font.noto_sans))
     val wordmark = FontFamily(Font(Res.font.bebas_neue))
     JumpflixMaterialTheme(font) {
@@ -76,12 +77,13 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         var selected by remember { mutableStateOf<CatalogItem?>(null) }
         var playback by remember { mutableStateOf<DesktopPlayback?>(null) }
         var query by remember { mutableStateOf("") }
-        var editingSearch by remember { mutableStateOf(false) }
+        var editingText by remember { mutableStateOf(false) }
         var detailLoading by remember { mutableStateOf(false) }
         var detailError by remember { mutableStateOf<String?>(null) }
         var detailAttempt by remember { mutableIntStateOf(0) }
         val visible = remember(catalog) { catalog?.visibleItems.orEmpty() }
         LaunchedEffect(selected?.id, destination, playback) {
+            editingText = false
             if (selected == null && playback == null) navigationFocus.getValue(destination).requestFocus()
         }
         // A refresh can remove a previously selected title, just as on Android.
@@ -116,8 +118,8 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                 }
                 Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
                 Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
-                Key.DirectionLeft -> if (editingSearch) false else focus.moveFocus(FocusDirection.Left)
-                Key.DirectionRight -> if (editingSearch) false else focus.moveFocus(FocusDirection.Right)
+                Key.DirectionLeft -> if (editingText) false else focus.moveFocus(FocusDirection.Left)
+                Key.DirectionRight -> if (editingText) false else focus.moveFocus(FocusDirection.Right)
                 else -> false
             }
         }) {
@@ -153,16 +155,17 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Desktop preview", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 28", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
                     when {
                         item != null -> Details(item, detailLoading, detailError, { selected = null }, { detailAttempt++ }, open,
                             { playback = it })
+                        destination == Destination.Account -> AccountPanel(account, openUrl) { editingText = it }
                         destination == Destination.About -> Column(Modifier.padding(36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                             PageHeading("JUMPFLIX", "Parkour cinema, made for the big screen.")
-                            Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Account sign-in, XPOP and local watch tracking are currently available in the Android app.", color = Muted)
+                            Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Sign in under Account to see your XPOP and watched titles. Desktop playback does not update your history yet.", color = Muted)
                             Text("Arrow keys move focus · Enter selects · Esc goes back · F11 toggles fullscreen", color = Ink)
                             Text("${visible.size} available titles · Catalog ${catalog?.generatedAt ?: "not loaded"}", color = Muted)
                             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -177,17 +180,17 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                         destination == Destination.Search -> Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                             PageHeading("Search")
                             OutlinedTextField(query, { query = it }, label = { Text("Film, filmmaker or athlete") }, singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("desktop-search").onFocusChanged { editingSearch = it.isFocused })
+                                modifier = Modifier.fillMaxWidth().testTag("desktop-search").onFocusChanged { editingText = it.isFocused })
                             val terms = remember(query) { catalogSearchTerms(query) }
                             val results = remember(visible, terms) { visible.filter { it.matches(terms) } }
                             Text("${results.size} titles", color = Muted, style = MaterialTheme.typography.bodySmall)
                             if (results.isEmpty()) Text("No films found. Try another name.", color = Muted)
                             LazyVerticalGrid(GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
                                 contentPadding = PaddingValues(6.dp), modifier = Modifier.testTag("desktop-results")) {
-                                items(results, key = { it.id }) { film -> DesktopPoster(film) { selected = film } }
+                                items(results, key = { it.id }) { film -> DesktopPoster(film, watched = film.id in account.watched) { selected = film } }
                             }
                         }
-                        else -> Home(visible, { selected = it })
+                        else -> Home(visible, account.watched) { selected = it }
                     }
                 }
             }
@@ -196,8 +199,8 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
 }
 
 @Composable
-private fun Home(films: List<CatalogItem>, select: (CatalogItem) -> Unit) {
-    val featured = remember(films, LocalDate.now()) { dailyFeatured(films, LocalDate.now()) }
+private fun Home(films: List<CatalogItem>, watched: Set<String>, select: (CatalogItem) -> Unit) {
+    val featured = remember(films, LocalDate.now(), watched) { dailyFeatured(films, LocalDate.now(), watched) }
     var feature by remember { mutableIntStateOf(0) }
     var shuffle by remember { mutableIntStateOf(0) }
     val fresh = remember(films) { films.sortedByDescending { it.addedAt }.take(24) }
@@ -220,14 +223,14 @@ private fun Home(films: List<CatalogItem>, select: (CatalogItem) -> Unit) {
                 }
             }
         }
-        item { FilmRow("New", fresh, select) }
-        item { FilmRow("Explore", explore, select, shuffle) { shuffle++ } }
+        item { FilmRow("New", fresh, watched, select) }
+        item { FilmRow("Explore", explore, watched, select, shuffle) { shuffle++ } }
         if (films.isEmpty()) item { Column(Modifier.padding(30.dp)) { PageHeading("No films available", "Check About for catalog status.") } }
     }
 }
 
 @Composable
-private fun FilmRow(title: String, films: List<CatalogItem>, select: (CatalogItem) -> Unit, shuffle: Int = 0, randomize: (() -> Unit)? = null) {
+private fun FilmRow(title: String, films: List<CatalogItem>, watched: Set<String>, select: (CatalogItem) -> Unit, shuffle: Int = 0, randomize: (() -> Unit)? = null) {
     val row = rememberLazyListState()
     LaunchedEffect(shuffle) { if (shuffle > 0) row.scrollToItem(0) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -236,17 +239,17 @@ private fun FilmRow(title: String, films: List<CatalogItem>, select: (CatalogIte
             randomize?.let { TvButton("Randomize", Icons.Outlined.Shuffle, onClick = it) }
         }
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 30.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(films, key = { it.id }) { film -> DesktopPoster(film, Modifier.width(154.dp)) { select(film) } }
+            items(films, key = { it.id }) { film -> DesktopPoster(film, Modifier.width(154.dp), film.id in watched) { select(film) } }
         }
     }
 }
 
 @Composable
-private fun DesktopPoster(film: CatalogItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun DesktopPoster(film: CatalogItem, modifier: Modifier = Modifier, watched: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Surface(onClick, modifier.onFocusChanged { focused = it.isFocused }.testTag("poster-${film.id}"), shape = RoundedCornerShape(10.dp), color = Background,
         border = BorderStroke(2.dp, if (focused) Ink else Color.Transparent)) {
-        Column { FilmPosterContent(film.title, film.metadata.ifBlank { if (film.type == "series") "Series" else "Film" }, film.paid) { Artwork(film, it) } }
+        Column { FilmPosterContent(film.title, film.metadata.ifBlank { if (film.type == "series") "Series" else "Film" }, film.paid, watched = watched) { Artwork(film, it) } }
     }
 }
 
@@ -324,7 +327,7 @@ internal fun playbackUrl(film: CatalogItem): String {
 }
 
 @Composable
-private fun TvButton(label: String, icon: ImageVector? = null, modifier: Modifier = Modifier, active: Boolean = false,
+internal fun TvButton(label: String, icon: ImageVector? = null, modifier: Modifier = Modifier, active: Boolean = false,
     enabled: Boolean = true, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     OutlinedButton(onClick, modifier.heightIn(min = 52.dp).onFocusChanged { focused = it.isFocused }, enabled = enabled,

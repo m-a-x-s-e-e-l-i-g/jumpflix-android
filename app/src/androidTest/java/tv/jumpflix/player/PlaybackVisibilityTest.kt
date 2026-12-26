@@ -49,7 +49,12 @@ class PlaybackVisibilityTest {
                         <html><body style="margin:0;height:100vh;background:black" onclick="window.jumpflixState.paused=!window.jumpflixState.paused"><script>
                         window.jumpflixFixture=true;
                         window.jumpflixState={ready:true,paused:true,position:0,duration:120,rate:1,rates:[1,1.5]};
-                        window.jumpflixCommand=function(c){if(c.name==='toggle')window.jumpflixState.paused=!window.jumpflixState.paused;};
+                        window.jumpflixCommand=function(c){
+                          const state=window.jumpflixState;
+                          if(c.name==='toggle')state.paused=!state.paused;
+                          if(c.name==='play'||c.name==='pause')state.paused=c.name==='pause';
+                          if(c.name==='relative')state.position+=c.value;
+                        };
                         </script></body></html>
                     """.trimIndent(), "text/html", "UTF-8", null)
                 }
@@ -71,6 +76,22 @@ class PlaybackVisibilityTest {
     private fun play(scenario: ActivityScenario<PlaybackActivity>) {
         scenario.onActivity { it.controls().descendants().first { view -> view.contentDescription == "Play" }.performClick() }
         await(scenario) { it.controls().descendants().any { view -> view.contentDescription == "Pause" } }
+    }
+
+    @Test fun tvRemoteControlsEmbeddedPlaybackWithoutFocusingTheWebView() {
+        launch("youtube", "tv").use { scenario ->
+            scenario.onActivity { assertFalse(it.web().isFocusable) }
+            fun send(code: Int) = scenario.onActivity { activity ->
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
+                    activity.dispatchKeyEvent(KeyEvent(action, code))
+            }
+            send(KeyEvent.KEYCODE_MEDIA_PLAY)
+            await(scenario) { it.controls().descendants().any { view -> view.contentDescription == "Pause" } }
+            send(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            await(scenario) { it.controls().descendants().filterIsInstance<android.widget.SeekBar>().single().progress > 0 }
+            send(KeyEvent.KEYCODE_MEDIA_PAUSE)
+            await(scenario) { it.controls().descendants().any { view -> view.contentDescription == "Play" } }
+        }
     }
 
     @Test fun phoneEmbedHidesWhilePlayingAndFirstTouchOnlyRevealsControls() {

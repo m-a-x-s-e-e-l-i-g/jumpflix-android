@@ -34,7 +34,9 @@ Built with Kotlin, Compose Multiplatform, and Android Media3.
 The desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
 arrow-key navigation, portrait posters, search and film/episode details. Current
 desktop source opens the JUMPFLIX website player inside the app, with a local player
-as a fallback. The desktop app has no account sign-in.
+as a fallback. Alpha 28 source adds desktop sign-in for the current app session,
+XPOP totals and watched badges. Watched films are excluded from daily picks.
+Google sign-in appears when the website supports desktop callbacks.
 
 ## A look inside
 
@@ -97,13 +99,16 @@ Checksums and a standalone installation guide are included with the release.
 
 ## Playback and account notes
 
-- Direct/HLS video uses the native player. Phones use official YouTube and Vimeo embeds;
-  on TV, those sources open their provider app.
+- Android uses Media3 for direct/HLS streams. Alpha 28 also plays YouTube and Vimeo
+  inside the TV app using the same official embeds as phones. Choose **Provider**
+  if your TV lacks WebView support or a provider restricts playback.
 - Watched activity, ratings, reviews, and XPOP use your JUMPFLIX account. Saved titles
   and unfinished resume positions currently stay on the device.
 - A saved catalog keeps browsing available when refresh fails. Streaming needs internet.
-- The public mobile catalog endpoint currently returns 404 (checked 4 November
-  2026), so new installations browse the bundled snapshot until that API is deployed.
+- All platforms refresh from the live JUMPFLIX catalog. A bundled copy is used
+  on first launch if the API is unreachable.
+- Desktop reads watched activity and XPOP. Desktop playback does not sync progress
+  or award points yet. The session ends when the desktop app closes.
 - Casting, offline video downloads, cross-device list/resume sync, and iOS are not included yet.
 
 ## Build it yourself

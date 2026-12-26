@@ -40,6 +40,8 @@ test('YouTube delegates its controls to JUMPFLIX while SDK commands still drive 
   const command = (name, value) => page.window.jumpflixCommand({ name, value });
   command('toggle'); assert.equal(video.state, 2); assert.equal(page.window.jumpflixState.paused, true);
   command('toggle'); assert.equal(video.state, 1); assert.equal(page.window.jumpflixState.paused, false);
+  command('pause'); command('pause'); assert.equal(video.state, 2);
+  command('play'); command('play'); assert.equal(video.state, 1);
   command('relative', -100); assert.equal(video.position, 0);
   command('seek', 100); assert.equal(video.position, 60);
   command('rate', 1.5); assert.equal(video.rate, 1);
@@ -67,6 +69,8 @@ test('Vimeo mute, seeking, and unavailable speed keep playback state intact', as
   const { page, video } = vimeoPage(); await flush();
   const command = async (name, value) => { page.window.jumpflixCommand({ name, value }); await flush(); };
   await command('toggle'); assert.equal(page.window.jumpflixState.paused, true);
+  await command('play'); await command('play'); assert.equal(video.paused, false);
+  await command('pause'); await command('pause'); assert.equal(video.paused, true);
   await command('relative', 100); assert.equal(video.position, 60);
   await command('seek', -100); assert.equal(video.position, 0);
   await command('mute'); assert.equal(page.window.jumpflixState.muted, true);

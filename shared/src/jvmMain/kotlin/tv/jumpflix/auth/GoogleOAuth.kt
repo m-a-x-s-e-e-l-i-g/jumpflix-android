@@ -20,9 +20,9 @@ object GoogleOAuth {
         .encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }), System.currentTimeMillis())
     fun challenge(verifier: String): String = Base64.getUrlEncoder().withoutPadding()
         .encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
-    fun authorizationUrl(origin: String, transaction: OAuthTransaction): String = origin.toHttpUrl().newBuilder()
+    fun authorizationUrl(origin: String, transaction: OAuthTransaction, callback: String = CALLBACK): String = origin.toHttpUrl().newBuilder()
         .addPathSegments("auth/v1/authorize").addQueryParameter("provider", "google")
-        .addQueryParameter("redirect_to", CALLBACK).addQueryParameter("code_challenge", transaction.challenge)
+        .addQueryParameter("redirect_to", callback).addQueryParameter("code_challenge", transaction.challenge)
         .addQueryParameter("code_challenge_method", "s256").build().toString()
     fun isReturnLink(uri: URI): Boolean = uri.scheme == "tv.jumpflix.android" && uri.host == "auth" &&
         uri.path == "/callback" && uri.userInfo == null && uri.port == -1

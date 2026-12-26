@@ -88,6 +88,28 @@ class DesktopBrowseTest {
         assertEquals(film.url, opened)
     }
 
+    @Test fun `account form signs in and clears activity on sign out`() {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            server.loginResponses()
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(204))
+            val catalog = fixture()
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Not a series") }, false, {}, {}, account = account) }
+            ui.onNodeWithText("Account").performClick()
+            ui.onNodeWithText("Sign in").assertIsNotEnabled()
+            ui.onNodeWithText("Email").performTextInput("a@example.test")
+            ui.onNodeWithText("Password").performTextInput("secret")
+            ui.onNodeWithText("Sign in").performClick()
+            ui.waitUntil(10000) { account.summary != null && !account.busy }
+            ui.onNodeWithContentDescription("XPOP").assertIsDisplayed()
+            ui.onNodeWithText("25").assertIsDisplayed()
+            screenshot("desktop-account")
+            ui.onNodeWithText("Sign out").performClick()
+            ui.waitUntil(10000) { account.profile == null && !account.busy }
+            ui.onNodeWithText("Sign in").assertIsNotEnabled()
+        }
+    }
+
     private fun screenshot(name: String) {
         val image = ui.onRoot().captureToImage()
         val pixels = image.toPixelMap()

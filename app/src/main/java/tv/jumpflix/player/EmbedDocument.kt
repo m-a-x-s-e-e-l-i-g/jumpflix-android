@@ -32,6 +32,7 @@ internal fun embedDocument(source: PlaybackSource, startSeconds: Long): String {
           if(command.name==='pause')window.jumpflixWantsPause=true;
           if(!player||!window.jumpflixState.ready)return;
           if(command.name==='pause')player.pauseVideo();
+          else if(command.name==='play')player.playVideo();
           else if(command.name==='toggle'){player.getPlayerState()===1?player.pauseVideo():player.playVideo();}
           else if(command.name==='mute'){player.isMuted()?player.unMute():player.mute();}
           else if(command.name==='rate'&&player.getAvailablePlaybackRates().indexOf(command.value)!==-1)player.setPlaybackRate(command.value);
@@ -84,6 +85,7 @@ internal fun embedDocument(source: PlaybackSource, startSeconds: Long): String {
           window.jumpflixState.controlError=false;
           var action;
           if(command.name==='pause')action=player.pause();
+          else if(command.name==='play')action=player.play();
           else if(command.name==='toggle')action=player.getPaused().then(function(p){return p?player.play():player.pause();});
           else if(command.name==='mute')action=player.getMuted().then(function(v){return player.setMuted(!v);});
           else if(command.name==='rate'&&Number.isFinite(command.value))action=player.setPlaybackRate(command.value);

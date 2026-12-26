@@ -31,6 +31,17 @@ class DesktopTest {
         assertEquals(File(home, "custom-cache/Jumpflix"), cacheDirectory("Linux", home, mapOf("XDG_CACHE_HOME" to File(home, "custom-cache").path)))
     }
 
+    @Test fun `desktop skips missing or redirected hosted players`() = kotlinx.coroutines.runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            val route = server.url("/player/movie/test").toUri()
+            for (status in listOf(404, 302, 200)) {
+                server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(status))
+                assertEquals(status == 200, websitePlayerAvailable(route))
+                assertEquals("HEAD", server.takeRequest().method)
+            }
+        }
+    }
+
     @Test fun `website player routes are scoped to the selected title and provider embeds`() {
         val url = websitePlayerUrl("imagine-theta")
         assertEquals("https://www.jumpflix.tv/player/movie/imagine-theta", url.toASCIIString())

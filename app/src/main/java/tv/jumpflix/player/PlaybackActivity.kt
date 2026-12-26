@@ -75,6 +75,7 @@ class PlaybackActivity : ComponentActivity() {
     private var creditsLoading = true
     private var creditsReference: CreditReference? = null
     private lateinit var toolbar: LinearLayout
+    private lateinit var providerButton: View
     private lateinit var chrome: LinearLayout
     private lateinit var source: PlaybackSource
     private lateinit var library: LibraryStore
@@ -84,6 +85,7 @@ class PlaybackActivity : ComponentActivity() {
     private var playbackKey = ""
     private var filmTitle = ""
     private var television = false
+    private var initialSeconds: Long? = null
     private var lastSave = 0L
     private var snapshot = PlaybackSnapshot()
     private var xpopOwner: String? = null
@@ -131,7 +133,12 @@ class PlaybackActivity : ComponentActivity() {
         toolbar.addView(playerIconButton(this, R.drawable.ic_arrow_back, "Back to film") { finish() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         toolbar.addView(ImageView(this).apply { setImageResource(R.drawable.mascot); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(32), dp(36)).apply { marginStart = dp(8); marginEnd = dp(8) })
         toolbar.addView(TextView(this).apply { text = filmTitle; setTextColor(Color.WHITE); textSize = 16f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toolbar.addView(playerButton(this, "Provider", "Open official provider") { player?.pause(); sendWebCommand("pause"); openExternal(this, source.url) }, LinearLayout.LayoutParams(dp(72), dp(48)).apply { marginStart = dp(8) })
+        providerButton = playerButton(this, "Provider", "Open official provider") {
+            player?.pause()
+            sendWebCommand("pause")
+            openExternal(this, source.urlAt((snapshot.position / 1000).takeIf { it > 0 } ?: initialSeconds))
+        }
+        toolbar.addView(providerButton, LinearLayout.LayoutParams(dp(72), dp(48)).apply { marginStart = dp(8) })
         layout.addView(toolbar)
         val surface = FrameLayout(this)
         if (source.native) {
@@ -159,6 +166,7 @@ class PlaybackActivity : ComponentActivity() {
         adaptPlayerLayout()
         val requestedStart = intent.getLongExtra("startSeconds", -1).takeIf { it in 0..Int.MAX_VALUE.toLong() }?.times(1000)
         val previous = requestedStart ?: library.progress().firstOrNull { it.key == playbackKey }?.takeIf { it.inProgress }?.positionMs ?: 0L
+        initialSeconds = (previous / 1000).takeIf { it > 0 }
         creditsReference = CreditReference.from(itemId, if (playbackKey.contains(":ep:")) playbackKey.substringAfterLast(":ep:") else null)
         loadCredits()
         if (source.native) nativePlayer(surface, previous) else embeddedPlayer(surface, previous)
@@ -234,7 +242,19 @@ class PlaybackActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun embeddedPlayer(surface: FrameLayout, position: Long) {
         if (source.providerId == null) { showStatus("Play this release with its official provider."); return }
-        web = WebView(this).apply {
+        // Some TV systems ship without a working WebView, even when the feature is advertised.
+        val engine = try { WebView(this) } catch (_: RuntimeException) { null } catch (_: LinkageError) { null }
+        if (engine == null) {
+            showStatus("The built-in player is unavailable on this device. Choose Provider to continue.")
+            providerButton.requestFocus()
+            return
+        }
+        web = engine.apply {
+            if (television) {
+                isFocusableInTouchMode = false
+                isFocusable = false
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -257,6 +277,9 @@ class PlaybackActivity : ComponentActivity() {
             // Provider documents receive no native JavaScript bridge.
             loadDataWithBaseURL("https://www.jumpflix.tv/", embedDocument(source, position / 1000), "text/html", "UTF-8", null)
         }
+        handler.postDelayed({
+            if (!snapshot.ready && status.text.isBlank()) showStatus("Still loading. Choose Provider to open the video in another app.")
+        }, 15_000)
         surface.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
@@ -272,7 +295,7 @@ class PlaybackActivity : ComponentActivity() {
         val changed = controlsVisible != visible
         controlsVisible = visible
         val sections = listOf(controls to visible, creditsView to visible, status to (visible && status.text.isNotBlank()),
-            toolbar to (visible && (television || resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE)))
+            toolbar to (visible && (television || status.text.isNotBlank() || resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE)))
         sections.forEach { (view, show) ->
             if (animate && !changed && (view.visibility == View.VISIBLE) == show) return@forEach
             view.animate().cancel()
@@ -338,10 +361,10 @@ class PlaybackActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (::source.isInitialized && source.native) when (keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { command("toggle", null); revealControls(); return true }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (snapshot.paused) command("toggle", null); revealControls(); return true }
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); revealControls(); return true }
+        if (::source.isInitialized && fullscreen == null) when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (event.repeatCount == 0) command("toggle", null); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play() ?: sendWebCommand("play"); revealControls(); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause() ?: sendWebCommand("pause"); revealControls(); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { command("relative", -10.0); revealControls(); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { command("relative", 10.0); revealControls(); return true }
         }
@@ -369,17 +392,19 @@ class PlaybackActivity : ComponentActivity() {
                     "Vimeo is not allowing this film to play here. Its owner may have restricted access. Choose Provider to check availability."
                     else "The provider cannot play this video here. Choose Provider to continue.")
                 else if (state.optBoolean("controlError")) showStatus("That control is unavailable for this video. You can also use the provider controls.")
-                else { status.text = ""; status.visibility = View.GONE }
+                else if (snapshot.ready) { status.text = ""; status.visibility = View.GONE }
             }
         }
     }
 
     private fun renderPlayback(value: PlaybackSnapshot) {
+        val firstReady = !snapshot.ready && value.ready
         val changed = value.paused != snapshot.paused || value.ready != snapshot.ready
         snapshot = value
         controls.render(snapshot)
         creditsView.render(credits, snapshot.position, snapshot.ready && snapshot.duration > 0, creditsLoading)
         if (changed) revealControls()
+        if (firstReady && television) controls.focusPlayback()
     }
 
     private fun recordProgress() {
@@ -416,9 +441,7 @@ class PlaybackActivity : ComponentActivity() {
 
     companion object {
         fun open(context: Context, itemId: String, key: String, title: String, source: PlaybackSource, startSeconds: Long? = null) {
-            val tv = (context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-            // Some TVs have no WebView; their provider apps remain the supported route.
-            if (source.kind == "external" || (tv && source.kind in setOf("youtube", "vimeo"))) { openExternal(context, source.urlAt(startSeconds)); return }
+            if (source.kind == "external") { openExternal(context, source.urlAt(startSeconds)); return }
             context.startActivity(Intent(context, PlaybackActivity::class.java).putExtra("itemId", itemId).putExtra("key", key)
                 .putExtra("title", title).putExtra("kind", source.kind).putExtra("url", source.url)
                 .putExtra("startSeconds", startSeconds ?: -1L)

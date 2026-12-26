@@ -13,7 +13,7 @@ Windows, Linux and macOS share a desktop JVM target. iOS and tvOS are out of sco
 - `shared/src/commonMain`: Compose branding, poster content, palette and typography.
   Android retains its native TV focus-card container around the shared poster.
 - `shared/src/jvmMain`: catalog models, search normalization, daily featured picks,
-  progress model, and paginated catalog download/cache validation. Android and
+  progress model, account and XPOP clients, and paginated catalog download/cache validation. Android and
   desktop compile the same source directory against their own JVM APIs. Java APIs
   are intentional: all currently selected platforms support JVM bytecode.
 - `desktop`: a Compose desktop TV preview with real catalog browsing, cached/seed
@@ -22,14 +22,19 @@ Windows, Linux and macOS share a desktop JVM target. iOS and tvOS are out of sco
   film or episode. That route renders the website's VideoPlayer component.
   If the website player does not start, the desktop app serves its own official
   provider embeds and bundled hls.js over loopback, then closes the server on Back.
-  Paid titles and external sources use browser handoff. Desktop accounts and
-  watched/resume tracking are still pending.
+  Paid titles and external sources use browser handoff. Desktop sign-in reads
+  watched titles and XPOP. The session is kept in memory until exit or sign-out.
+  Desktop playback does not write watch history or resume positions.
+  The Google option requires a successful HEAD request to the website's
+  `/auth/desktop` endpoint. The browser sends the one-time code to the local
+  callback, which closes on return, cancellation or timeout. The PKCE verifier
+  stays in the app.
 
 Keep shared code in this repository instead of copying it into one repo per OS.
 Move additional UI and logic when a platform needs it; playback, input integration
 and secure storage remain platform-specific. Desktop reuses the original Android
-brand/font/license assets through its resource source set, without bundling Android
-account configuration. The public repository URL stays unchanged.
+brand/font/license assets and public account configuration through its resource
+source set. The public repository URL stays unchanged.
 
 Run `./gradlew :desktop:run`; use arrows/Enter, Escape and F11. Remotes must send
 keyboard events; HDMI-CEC and arbitrary remote protocols are not integrated.
@@ -108,9 +113,9 @@ can return when the catalog marks them available again. Paid titles remain visib
   return on touch or remote input. Media remote buttons also work natively.
 - Back and playback controls respect the camera cutout and gesture areas. Mute and
   fullscreen use labeled icons; landscape retains a Back icon in the control row.
-- Official YouTube and Vimeo embeds on phones, with an external-provider fallback.
-- Official YouTube/Vimeo app handoff on TV, where WebView support varies. Playback
-  inside another provider's app cannot report progress back to JUMPFLIX.
+- Official YouTube and Vimeo embeds on phones and TVs with working WebView support.
+  The Provider button opens the original video with a timestamp when available.
+  Playback in another app cannot report progress back to JUMPFLIX.
 - TV launcher support and remote-friendly buttons and cards.
 - The original JUMPFLIX popcorn character, mascot launcher icon, and Bebas Neue wordmark.
 - Email/password sign-in to the existing JUMPFLIX account service, encrypted session
@@ -267,8 +272,8 @@ expansion survive rotation; both controls support touch and TV remote navigation
 The custom player offers **Spots & songs** alongside its controls, including in
 phone landscape. It follows approved spot ranges and unambiguous song starts using
 the player clock. Credits remain readable while paused, and selecting a cue seeks
-the current video. TV YouTube/Vimeo handoffs pass the timestamp to the official app;
-that app controls whether it honors the cue and cannot display JUMPFLIX overlays.
+the current video. If you switch to the official provider app, that app controls
+whether it honors the cue and cannot display JUMPFLIX overlays.
 
 Public chapters come from `/api/spot-chapters`; soundtrack rows use the existing
 public read policy on `video_songs` and `songs`. No sign-in, database changes, or
@@ -280,16 +285,15 @@ features; editing/submitting suggestions continues on the website.
 
 The website's old player used Vidstack custom controls with official YouTube and
 Vimeo providers underneath. Android now has native JUMPFLIX controls driven by
-Media3 for direct/HLS sources and the official provider SDKs for phone embeds.
+Media3 for direct/HLS sources and the official provider SDKs on both phones and TVs.
 YouTube's [documented player options](https://developers.google.com/youtube/player_parameters#controls)
 `controls=0` and `fs=0` remove its duplicate control
 bar/fullscreen button; the native JUMPFLIX controls drive the official IFrame API.
 The provider viewport stays unobscured, with YouTube branding and provider messages
 intact. Vimeo retains its provider controls. Supported speeds depend on the
-video/provider; an unavailable Vimeo control is a nonfatal message. TV
-YouTube/Vimeo still opens the provider app.
+video/provider; an unavailable Vimeo control is a nonfatal message. On TV, D-pad focus stays in native controls and media keys drive both players.
 
-JUMPFLIX controls auto-hide for native streams and phone embeds. Entering phone
+JUMPFLIX controls auto-hide for native streams and embedded videos. Entering phone
 fullscreen starts hiding them immediately during playback; a tap or D-pad press reveals
 them without also activating a control. Paused playback keeps controls visible.
 Scrubbing, open credits/speed menus, and touch exploration keep them available.

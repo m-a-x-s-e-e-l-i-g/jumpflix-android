@@ -30,13 +30,13 @@ dependencies {
 sourceSets.main {
     resources {
         srcDir("../app/src/main/assets")
-        exclude("auth-config.json")
     }
 }
 
 val brandResources = layout.buildDirectory.dir("generated/brandResources")
 val prepareBrandResources by tasks.registering(Sync::class) {
     from("../app/src/main/res/font") { into("font") }
+    from("../app/src/main/res/drawable/xpop_kernel.xml") { into("drawable") }
     from("../app/src/main/res/drawable-nodpi/mascot.png") { into("drawable") }
     into(brandResources)
 }
