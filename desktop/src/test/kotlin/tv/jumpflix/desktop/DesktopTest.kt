@@ -8,6 +8,42 @@ import kotlin.test.*
 import tv.jumpflix.data.*
 
 class DesktopTest {
+    @Test fun `episode and movie credit keys and website starts stay scoped to the current title`() {
+        val source = PlaybackSource("vimeo", "https://vimeo.com/123456")
+        val episode = DesktopPlayback("Episode", source, source.url, websitePlayerUrl("series", 3, 5, 23), "series:45:ep:video")
+        assertEquals("series:45:ep:video", episode.credits?.playbackKey)
+        assertEquals("season=3&episode=5&start=0", episode.websiteUrl.withStart(0).query)
+        assertEquals("start=42", websitePlayerUrl("film").withStart(42).query)
+        assertFailsWith<IllegalArgumentException> { episode.websiteUrl.withStart(-1) }
+        val film = episode.copy(mediaId = "movie:42:hls:https://example.com/index.m3u8")
+        assertEquals(42L, film.credits?.mediaId)
+        assertNull(film.credits?.playbackKey)
+    }
+
+    @Test fun `local player binds seek to each supported provider and rejects out of range cues`() {
+        val timeline = PlaybackTimeline()
+        val calls = mutableListOf<Long>()
+        timeline.seekTo = { calls.add(it) }
+        timeline.seek(0)
+        timeline.update(4300, 60_000)
+        listOf(-1L, 0L, 59L, 60L, Long.MAX_VALUE).forEach(timeline::seek)
+        assertEquals(listOf(0L, 59L), calls)
+        assertEquals(4L, timeline.seconds)
+        val players = listOf(
+            PlaybackSource("youtube", "https://www.youtube.com/watch?v=abcdefghijk") to "target.seekTo(seconds, true)",
+            PlaybackSource("vimeo", "https://vimeo.com/123456") to "vimeo.setCurrentTime(seconds)",
+            PlaybackSource("direct", "https://example.com/film.mp4") to "video.currentTime = seconds",
+            PlaybackSource("hls", "https://example.com/film.m3u8") to "video.currentTime = seconds"
+        )
+        players.forEach { (source, command) ->
+            PlayerPage(source).use { page ->
+                val html = URI(page.url).toURL().readText()
+                assertContains(html, "window.jumpflixSeek")
+                assertContains(html, command)
+            }
+        }
+    }
+
     @Test fun `browser handoff rejects local files credentials and executable schemes`() {
         for (url in listOf("file:///private", "javascript:alert(1)", "http://example.com/video", "https://user:password@example.com/video", "https:///missing-host")) {
             assertFails { browserUri(url) }

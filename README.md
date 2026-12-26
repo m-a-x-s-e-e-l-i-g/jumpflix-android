@@ -43,6 +43,12 @@ The Alpha 31 desktop source adds song and soundtrack artist search. Choose
 filmography. Open **Reviews** to read public reviews as a guest. Sign in and
 choose **Rate & review** to give a score out of 10 or post and edit a public review.
 
+In the Alpha 32 desktop source, open **Spots & songs** during a film or **Spots**
+during an episode. Choose a timestamp to jump there, or press Escape to close
+the panel. Under **Account → Your stats**, explore your viewing progress, ratings,
+reviews and contributions. Android TV now focuses the active season when you
+select **Episodes**.
+
 ## A look inside
 
 <table>

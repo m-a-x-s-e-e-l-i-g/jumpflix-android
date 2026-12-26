@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package tv.jumpflix.data
 
-import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -16,14 +14,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import tv.jumpflix.BuildConfig
 
 /** Reads only approved public chapters and published song credits. No account token is sent. */
-class VideoCreditsRepository internal constructor(private val directory: File, private val site: String,
-    private val dataUrl: String, private val publicKey: String, private val client: OkHttpClient) {
-    constructor(context: Context) : this(File(context.cacheDir, "video-credits"), BuildConfig.CATALOG_BASE_URL,
-        config(context).getString("url"), config(context).getString("publishableKey"),
-        OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build())
+class VideoCreditsRepository(private val directory: File, private val site: String,
+    private val dataUrl: String, private val publicKey: String, private val client: OkHttpClient = publicCatalogClient,
+    private val userAgent: String = "Jumpflix") {
 
     suspend fun load(reference: CreditReference, force: Boolean = false): VideoCredits = withContext(Dispatchers.IO) {
         coroutineScope {
@@ -49,7 +44,7 @@ class VideoCreditsRepository internal constructor(private val directory: File, p
     }
 
     private fun get(builder: Request): String = client.newCall(builder.newBuilder().header("Accept", "application/json")
-        .header("User-Agent", "Jumpflix-Android/${BuildConfig.VERSION_NAME}").build()).execute().use {
+        .header("User-Agent", userAgent).build()).execute().use {
         if (!it.isSuccessful) throw IOException("Credits unavailable (${it.code}).")
         it.body?.string() ?: throw IOException("Credits response was empty.")
     }
@@ -71,6 +66,5 @@ class VideoCreditsRepository internal constructor(private val directory: File, p
 
     companion object {
         private val cacheLock = Any()
-        private fun config(context: Context) = JSONObject(context.assets.open("auth-config.json").bufferedReader().use { it.readText() })
     }
 }

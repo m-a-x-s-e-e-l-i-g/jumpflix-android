@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import tv.jumpflix.auth.*
+import tv.jumpflix.stats.UserStats
+import tv.jumpflix.stats.UserStatsApi
 import tv.jumpflix.data.*
 import tv.jumpflix.xpop.WatchedItem
 import tv.jumpflix.xpop.MediaAccountState
@@ -57,7 +59,11 @@ internal class DesktopCallback : AutoCloseable {
 }
 
 // One account per running app. Never write desktop credentials or tokens to disk.
-internal class DesktopAccount(private val origin: String, publicKey: String, cache: File = cacheDirectory()) {
+internal class DesktopAccount(private val origin: String, publicKey: String, cache: File = cacheDirectory(),
+    site: String = "https://www.jumpflix.tv") {
+    val credits = VideoCreditsRepository(File(cache, "video-credits"), site, origin, publicKey,
+        userAgent = "Jumpflix-Desktop/0.1.0-alpha32")
+    private val stats = UserStatsApi(origin, publicKey)
     val reviews = ReviewRepository(origin, publicKey)
     val people = PersonRepository(File(cache, "people"), origin, publicKey)
     val music = MusicSearchRepository(File(cache, "music-search-v1.json"), origin, publicKey)
@@ -147,6 +153,13 @@ internal class DesktopAccount(private val origin: String, publicKey: String, cac
         check(renewed.profile.id == owner && session === current)
         session = renewed
         return renewed
+    }
+
+    suspend fun loadStats(owner: String): UserStats {
+        val current = writes.withLock { validSession(owner) }
+        val result = withContext(Dispatchers.IO) { stats.load(current) }
+        check(profile?.id == owner)
+        return result
     }
 
     suspend fun feedback(owner: String, itemId: String): MediaAccountState = writes.withLock {

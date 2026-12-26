@@ -203,6 +203,23 @@ a session. Opening **Rate & review** loads the signed-in viewer's score and
 review separately. Only the save buttons submit changes. Failed saves keep the
 draft on screen for retry. Closing the screen discards unsaved edits.
 
+## Player credits and desktop stats in Alpha 32
+
+The desktop side panel loads the same approved chapters and soundtrack rows
+as Android. It sends no account token. Episodes use their canonical playback
+key and have no film soundtrack lookup. Opening a tab positions the list near
+the current cue. Time updates change the highlight without interrupting scrolling.
+Timestamp buttons require a reported duration and a unique offset for songs.
+The local player seeks through the YouTube or Vimeo SDK or the HTML video element.
+The hosted player reloads the same route with an updated start time.
+Escape closes the panel before leaving playback.
+
+Desktop **Your stats** reads the existing owner-scoped stats API on entry.
+Saved playback time is the sum of account positions, so manually marked titles
+may contribute no time. Ratings and reviews link only to available catalog titles.
+The desktop UI tests use a mock account. Run `node scripts/test-player-bridge.mjs`
+for offline provider checks.
+
 ## XPOP
 
 The Account screen displays the current total and its watching, rating, review,

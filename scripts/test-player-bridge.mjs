@@ -98,3 +98,50 @@ test('An early lifecycle pause survives Vimeo SDK initialization', async () => {
   page.window.jumpflixCommand({ name: 'pause' }); await flush();
   assert.equal(video.paused, true);
 });
+
+// Use the desktop fallback's actual scripts, without starting a browser or loading a remote SDK.
+const desktop = readFileSync(new URL('../desktop/src/main/kotlin/tv/jumpflix/desktop/DesktopPlayer.kt', import.meta.url), 'utf8');
+function desktopPlayer(marker, overrides) {
+  const scripts = [...desktop.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+  const context = vm.createContext({ window: {}, document: { getElementById: () => ({}) }, ...overrides });
+  for (const match of ['function report(', marker]) {
+    const script = scripts.find(body => body.includes(match));
+    assert.ok(script, match);
+    vm.runInContext(script.replaceAll('$start', '0').replaceAll('$url', '"https://example.test/film.mp4"')
+      .replaceAll('${source.kind == "hls"}', 'false'), context);
+  }
+  return context;
+}
+
+test('Desktop YouTube credit seek calls the player and reports the new position', () => {
+  let time = 0, tick, reported;
+  const target = { seekTo(seconds, allow) { assert.equal(allow, true); time = seconds; },
+    getCurrentTime: () => time, getDuration: () => 400 };
+  const page = desktopPlayer('function onYouTubeIframeAPIReady', {
+    setInterval(callback) { tick = callback; },
+    YT: { Player: function (_, options) { options.events.onReady({ target }); } }
+  });
+  page.window.jumpflixPosition = seconds => { reported = seconds; };
+  page.onYouTubeIframeAPIReady();
+  page.window.jumpflixSeek(208);
+  tick();
+  assert.equal(reported, 208);
+});
+
+test('Desktop Vimeo seek and playback updates stay connected', () => {
+  let update, reported;
+  const page = desktopPlayer('const vimeo =', { Vimeo: { Player: function () {
+    this.on = (event, callback) => { if (event === 'timeupdate') update = callback; };
+    this.setCurrentTime = seconds => update({ seconds, duration: 400 });
+  } } });
+  page.window.jumpflixPosition = seconds => { reported = seconds; };
+  page.window.jumpflixSeek(34);
+  assert.equal(reported, 34);
+});
+
+test('Desktop direct video allows returning to the first credit after resume', () => {
+  const video = { addEventListener() {}, currentTime: 84 };
+  const page = desktopPlayer('const video =', { document: { getElementById: () => video } });
+  page.window.jumpflixSeek(0);
+  assert.equal(video.currentTime, 0);
+});

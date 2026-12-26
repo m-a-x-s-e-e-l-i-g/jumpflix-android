@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import org.jetbrains.compose.resources.painterResource
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 import tv.jumpflix.ui.*
 
 @Composable
-internal fun AccountPanel(account: DesktopAccount, openUrl: (String) -> Unit, editing: (Boolean) -> Unit) {
+internal fun AccountPanel(account: DesktopAccount, openUrl: (String) -> Unit, showStats: () -> Unit, editing: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     val profile = account.profile
     var google by remember { mutableStateOf(false) }
@@ -77,6 +78,7 @@ internal fun AccountPanel(account: DesktopAccount, openUrl: (String) -> Unit, ed
                     }
                 }
             }
+            TvButton("Your stats", Icons.Outlined.BarChart, active = true, enabled = !account.busy, onClick = showStats)
             Text("Watched films are marked in the archive and skipped in daily picks.", color = Muted)
             Text("Your private list and viewing progress sync with JUMPFLIX.", color = Muted)
             TvButton("Sign out", enabled = !account.busy) { scope.launch { account.signOut() } }

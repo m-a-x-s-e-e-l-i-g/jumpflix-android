@@ -10,6 +10,9 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -35,18 +38,33 @@ internal fun SeriesPlayAction(choice: EpisodeChoice, tv: Boolean, play: (Episode
 
 @Composable
 internal fun SeasonSelector(seasons: List<Season>, selected: Season?, tv: Boolean, modifier: Modifier = Modifier,
-    select: (Int) -> Unit) {
-    Column(modifier.fillMaxWidth().background(Background).then(if (tv && seasons.size <= 1) Modifier.focusable() else Modifier)
+    focusSelected: Boolean = false, onFocusHandled: () -> Unit = {}, select: (Int) -> Unit) {
+    val index = seasons.indexOfFirst { it.number == selected?.number }.coerceAtLeast(0)
+    val row = rememberLazyListState(initialFirstVisibleItemIndex = index)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(index, seasons.size, focusSelected) {
+        if (seasons.size > 1 && row.layoutInfo.visibleItemsInfo.none { it.index == index }) row.scrollToItem(index)
+        if (tv && focusSelected && seasons.size <= 1) {
+            focus.requestFocus()
+            onFocusHandled()
+        }
+    }
+    Column(modifier.fillMaxWidth().background(Background).then(if (tv && seasons.size <= 1) Modifier.focusRequester(focus).focusable() else Modifier)
         .padding(top = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Episodes", color = Ink, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             selected?.let { Text("${it.episodes.size} ${if (it.episodes.size == 1) "episode" else "episodes"}", color = Muted, style = MaterialTheme.typography.bodySmall) }
         }
-        if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (seasons.size > 1) LazyRow(state = row, contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(seasons, key = { it.number }) { season ->
+                if (tv && focusSelected && season == seasons[index]) LaunchedEffect(Unit) {
+                    focus.requestFocus()
+                    onFocusHandled()
+                }
                 AppAction(season.title, tv, primary = season.number == selected?.number,
-                    modifier = Modifier.semantics { this.selected = season.number == selected?.number }.testTag("season-${season.number}")) { select(season.number) }
+                    modifier = Modifier.then(if (season == seasons[index]) Modifier.focusRequester(focus) else Modifier)
+                        .semantics { this.selected = season.number == selected?.number }.testTag("season-${season.number}")) { select(season.number) }
             }
         } else selected?.let { Text(it.title, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 24.dp)) }
     }

@@ -29,8 +29,8 @@ data class UserStats(val overview: StatsOverview, val distribution: List<Long>, 
 }
 data class UserStatsState(val ownerId: String? = null, val loading: Boolean = false, val data: UserStats? = null, val error: String? = null)
 
-internal fun catalogFraction(watched: Long, total: Long): Float = if (total <= 0) 0f else (watched.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
-internal fun statsDuration(seconds: Long): String {
+fun catalogFraction(watched: Long, total: Long): Float = if (total <= 0) 0f else (watched.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
+fun statsDuration(seconds: Long): String {
     val minutes = seconds.coerceAtLeast(0) / 60
     return when {
         seconds <= 0 -> "0m"

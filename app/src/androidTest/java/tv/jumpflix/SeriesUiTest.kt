@@ -19,6 +19,20 @@ class SeriesUiTest {
     private val episode = Episode("video", "A long episode title that should wrap without pushing its actions off screen", 1,
         PlaybackSource("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
 
+    @Test fun episodesShortcutFocusesAnOffscreenSeasonAndKeepsRemoteNavigation() {
+        val seasons = (1..18).map { Season(it, "Season $it", listOf(episode)) }
+        val selected = mutableIntStateOf(1)
+        val jump = mutableStateOf(false)
+        app.setContent { JumpflixTheme {
+            SeasonSelector(seasons, seasons[selected.intValue - 1], true, focusSelected = jump.value,
+                onFocusHandled = { jump.value = false }) { selected.intValue = it }
+        } }
+        app.runOnIdle { selected.intValue = 16; jump.value = true }
+        app.onNodeWithTag("season-16").assertIsDisplayed().assertIsSelected().assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight); pressKey(Key.DirectionCenter) }
+        app.onNodeWithTag("season-17").assertIsSelected().assertIsFocused()
+    }
+
     @Test fun remotePlaysTheSuggestedEpisodeAndExactResumePosition() {
         val choice = EpisodeChoice(Season(3, "Season 3", listOf(episode)), episode, "Resume", 43)
         var played: Triple<String, Int, Long>? = null

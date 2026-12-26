@@ -85,6 +85,13 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         val visible = remember(catalog) { catalog?.visibleItems.orEmpty() }
         val people = remember(visible) { buildPeopleIndex(visible).associateBy { it.key } }
         var trail by remember { mutableStateOf(BrowseTrail()) }
+        var creditsOpen by remember(playback) { mutableStateOf(false) }
+        var statsOpen by remember(account.profile?.id) { mutableStateOf(false) }
+        val creditsFocus = remember { FocusRequester() }
+        fun closeCredits() {
+            creditsOpen = false
+            creditsFocus.requestFocus()
+        }
         var reviews by remember { mutableStateOf(false) }
         var peopleMode by remember { mutableStateOf(false) }
         var music by remember { mutableStateOf(emptyMap<String, List<MusicCredit>>()) }
@@ -107,6 +114,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         }
         fun navigate(entry: Destination) {
             destination = entry
+            statsOpen = false
             selected = null
             reviews = false
             trail = BrowseTrail()
@@ -117,9 +125,9 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
             selected = visible.firstOrNull { it.id == trail.film }
         }
         val person = people[trail.person]
-        LaunchedEffect(selected?.id, destination, playback, trail, reviews) {
+        LaunchedEffect(selected?.id, destination, playback, trail, reviews, statsOpen) {
             editingText = false
-            if (selected == null && playback == null && person == null) navigationFocus.getValue(destination).requestFocus()
+            if (!statsOpen && selected == null && playback == null && person == null) navigationFocus.getValue(destination).requestFocus()
         }
         // A refresh can remove a previously selected title, just as on Android.
         LaunchedEffect(visible) {
@@ -151,8 +159,10 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
             when (event.key) {
                 Key.F11 -> { toggleFullscreen(); true }
                 Key.Escape -> when {
+                    creditsOpen -> { closeCredits(); true }
                     playback != null -> { playback = null; true }
                     selected != null || person != null -> { back(); true }
+                    statsOpen -> { statsOpen = false; true }
                     destination != Destination.Home -> { destination = Destination.Home; true }
                     fullscreen -> { toggleFullscreen(); true }
                     else -> false
@@ -168,11 +178,17 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
             val playing = playback
             if (playing != null) {
                 val backFocus = remember { FocusRequester() }
+                val timeline = remember(playing) { PlaybackTimeline() }
+                val reference = remember(playing) { playing.credits }
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton("Back", Icons.AutoMirrored.Outlined.ArrowBack, Modifier.focusRequester(backFocus)) { playback = null }
                         Text(playing.title, Modifier.weight(1f), color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (reference != null) {
+                            TvButton(if (reference.type == "movie") "Spots & songs" else "Spots",
+                                modifier = Modifier.focusRequester(creditsFocus), active = creditsOpen) { creditsOpen = !creditsOpen }
+                        }
                         TvButton(if (fullscreen) "Windowed" else "Fullscreen",
                             if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, onClick = toggleFullscreen)
                         TvButton("Open in browser", Icons.AutoMirrored.Outlined.OpenInNew) {
@@ -180,20 +196,27 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                             open(playing.fallbackUrl)
                         }
                     }
-                    if (player != null) player(playing) else {
-                        var lastUpload by remember(playing) { mutableLongStateOf(0L) }
-                        EmbeddedVideo(playing) { position, duration ->
-                            if (playback == playing && account.profile != null) {
-                                val previouslySeen = account.seen(playing.mediaId)
-                                account.record(playing.mediaId, playing.title, position, duration)
-                                val now = System.currentTimeMillis()
-                                if (now - lastUpload >= 30_000 || (!previouslySeen && account.seen(playing.mediaId))) {
-                                    lastUpload = now
-                                    scope.launch { account.flush() }
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (player != null) player(playing) else {
+                                var lastUpload by remember(playing) { mutableLongStateOf(0L) }
+                                EmbeddedVideo(playing, timeline) { position, duration ->
+                                    if (playback == playing && account.profile != null) {
+                                        val previouslySeen = account.seen(playing.mediaId)
+                                        account.record(playing.mediaId, playing.title, position, duration)
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastUpload >= 30_000 || (!previouslySeen && account.seen(playing.mediaId))) {
+                                            lastUpload = now
+                                            scope.launch { account.flush() }
+                                        }
+                                    }
                                 }
+                                DisposableEffect(playing) { onDispose { scope.launch { account.flush() } } }
                             }
                         }
-                        DisposableEffect(playing) { onDispose { scope.launch { account.flush() } } }
+                        if (creditsOpen && reference != null) {
+                            DesktopCredits(reference, account.credits, timeline, open, ::closeCredits)
+                        }
                     }
                 }
                 LaunchedEffect(playing) { backFocus.requestFocus() }
@@ -210,7 +233,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 31", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 32", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
@@ -254,7 +277,9 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                                 }
                             }
                         }
-                        destination == Destination.Account -> AccountPanel(account, openUrl) { editingText = it }
+                        statsOpen && account.profile != null -> DesktopStats(account, visible,
+                            { statsOpen = false }, { selected = it })
+                        destination == Destination.Account -> AccountPanel(account, openUrl, { statsOpen = true }) { editingText = it }
                         destination == Destination.About -> Column(Modifier.padding(36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                             PageHeading("JUMPFLIX", "Parkour cinema, made for the big screen.")
                             Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Sign in under Account to see your XPOP and watched titles. Your private list and viewing progress sync when signed in.", color = Muted)

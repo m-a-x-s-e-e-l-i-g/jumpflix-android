@@ -450,7 +450,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
     val focusRequester = remember(item.id) { FocusRequester() }
     val creditsFocus = remember(item.id) { FocusRequester() }
     val reviewsFocus = remember(item.id) { FocusRequester() }
-    val episodesFocus = remember(item.id) { FocusRequester() }
+    var focusSeason by remember(item.id) { mutableStateOf(false) }
     val seasons = item.availableSeasons
     var seasonNumber by rememberSaveable(item.id) { mutableStateOf<Int?>(null) }
     val watchedEpisodes = remember(item.id, history, account.watched, state.progress) {
@@ -500,7 +500,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                     val saved = item.id in state.saved
                     AppIconAction(if (saved) "Remove from my list" else "Save to my list", if (saved) Icons.Outlined.BookmarkAdded else Icons.Outlined.BookmarkAdd, tv, selected = saved, action = toggleSaved)
                     if (item.type == "series") Action("Episodes", choice == null, tv) {
-                        scope.launch { detailList.scrollToItem(1); if (tv) { withFrameNanos { }; episodesFocus.requestFocus() } }
+                        scope.launch { detailList.scrollToItem(1); focusSeason = tv }
                     }
                     Action("Reviews", false, tv) {
                         scope.launch { detailList.scrollToItem(reviewsIndex); if (tv) { withFrameNanos { }; reviewsFocus.requestFocus() } }
@@ -521,9 +521,8 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
         }
         if (item.type == "series") {
             item(key = "season-selector") {
-                Box(Modifier.focusRequester(episodesFocus).focusGroup()) {
-                    SeasonSelector(seasons, season, tv) { seasonNumber = it }
-                }
+                SeasonSelector(seasons, season, tv, focusSelected = focusSeason,
+                    onFocusHandled = { focusSeason = false }) { seasonNumber = it }
             }
             items(season?.episodes.orEmpty(), key = { "episode-${season?.number}-${it.id}" }) { episode ->
                 val key = "${item.id}:season:${season!!.number}:ep:${episode.id}"

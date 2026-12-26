@@ -89,7 +89,7 @@ internal fun UserStatsContent(state: UserStatsState, tv: Boolean, refresh: () ->
                                 }
                             }
                         }
-                        Text("Manually marked watches can have no recorded time. In-progress resume positions from this app remain on this device.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("Saved playback time uses your synced positions. Manually marked watches may have no recorded time.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 item {

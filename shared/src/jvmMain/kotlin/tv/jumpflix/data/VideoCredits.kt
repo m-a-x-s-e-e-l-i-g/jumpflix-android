@@ -38,7 +38,7 @@ data class VideoCredits(val spots: List<SpotCredit> = emptyList(), val songs: Li
     }
 }
 
-internal fun parseSpotCredits(json: JSONObject, reference: CreditReference): List<SpotCredit> {
+fun parseSpotCredits(json: JSONObject, reference: CreditReference): List<SpotCredit> {
     val chapters = requireNotNull(json.optJSONArray("chapters")) { "Missing chapter list" }
     return (0 until chapters.length()).mapNotNull { index ->
         val row = chapters.optJSONObject(index) ?: return@mapNotNull null
@@ -53,7 +53,7 @@ internal fun parseSpotCredits(json: JSONObject, reference: CreditReference): Lis
     }.distinct().sortedWith(compareBy({ it.start }, { it.end }))
 }
 
-internal fun parseSongCredits(array: JSONArray): List<SongCredit> = (0 until array.length()).mapNotNull { index ->
+fun parseSongCredits(array: JSONArray): List<SongCredit> = (0 until array.length()).mapNotNull { index ->
     val row = array.optJSONObject(index) ?: return@mapNotNull null
     val song = row.optJSONObject("song") ?: return@mapNotNull null
     val title = song.nullableString("title") ?: return@mapNotNull null

@@ -25,6 +25,102 @@ class DesktopBrowseTest {
     private fun title() = fixture().visibleItems.first { !it.paid && it.type == "movie" && it.playback?.kind == "youtube" }
         .copy(id = "movie:314", title = "Fixture movie", description = "Fixture", creators = listOf("André West"), starring = emptyList())
 
+    @Test fun `player keeps episode on screen and Escape closes credits first`() {
+        MockWebServer().use { server ->
+            val base = server.url("/").toString().trimEnd('/')
+            val account = DesktopAccount(base, "public", cache.root, base)
+            val episode = Episode("video", "First", 1, title().playback)
+            val show = title().copy(id = "series:27", type = "series", playback = null,
+                seasons = listOf(Season(1, "Season 1", listOf(episode))))
+            server.enqueue(MockResponse().setBody("""{"chapters":[{"spotId":"spot_1234","playbackKey":"series:27:ep:video","startSeconds":3,"endSeconds":7,"spot":{"name":"Walls"}}]}"""))
+            val catalog = Catalog(listOf(show), "fixture")
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { show }, false, {}, {},
+                player = { androidx.compose.material3.Text("Playing episode") }, account = account) }
+            ui.onNodeWithText("Search").performClick()
+            ui.onNodeWithTag("poster-series:27").performClick()
+            ui.onNodeWithText("Play  ·  S1 E1").performClick()
+            ui.onNodeWithText("Spots").performClick()
+            ui.waitUntil(10000) { server.requestCount == 1 }
+            ui.waitUntilExactlyOneExists(hasText("Walls"), 10000)
+            ui.onNodeWithText("Playing episode").assertIsDisplayed()
+            ui.onNodeWithText("Close").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+            ui.onNodeWithText("Walls").assertDoesNotExist()
+            ui.onNodeWithText("Spots").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+            ui.onNodeWithText("Play  ·  S1 E1").assertExists()
+            assertEquals("series:27:ep:video", server.takeRequest().requestUrl?.queryParameter("playbackKey"))
+        }
+    }
+
+    @Test fun `movie credits highlight current spot and song and skip ambiguous timestamps`() {
+        MockWebServer().use { site ->
+            MockWebServer().use { data ->
+                val account = DesktopAccount(data.url("/").toString().trimEnd('/'), "public", cache.root,
+                    site.url("/").toString().trimEnd('/'))
+                site.enqueue(MockResponse().setBody("""{"chapters":[{"spotId":"spot_1234","startSeconds":5,"endSeconds":10,"spot":{"name":"Walls"}}]}"""))
+                data.enqueue(MockResponse().setBody("""[
+                    {"id":1,"start_offset_seconds":0,"song":{"title":"First"}},
+                    {"id":2,"start_offset_seconds":0,"song":{"title":"Second"}},
+                    {"id":3,"start_offset_seconds":12,"song":{"title":"Third","artist":"Artist","spotify_track_id":"1234567890123456789012"}}
+                ]"""))
+                val clock = PlaybackTimeline()
+                var seek = -1L
+                var opened = ""
+                clock.seekTo = { seek = it }
+                clock.update(6000, 90000)
+                ui.setContent { DesktopCredits(CreditReference("movie", 314), account.credits, clock, { opened = it }, {}) }
+                ui.waitUntil(10000) { data.requestCount == 1 && site.requestCount == 1 }
+                ui.waitUntilExactlyOneExists(hasText("Walls"), 10000)
+                ui.onNodeWithText("Now playing").assertExists()
+                ui.onNodeWithText("00:05").performClick()
+                assertEquals(5L, seek)
+                ui.onNodeWithText("Songs (3)").performClick()
+                ui.onNodeWithText("Now playing").assertDoesNotExist()
+                ui.onNodeWithText("00:00").assertDoesNotExist()
+                ui.runOnIdle { clock.update(12000, 90000) }
+                ui.onNodeWithText("Now playing").assertExists()
+                screenshot("desktop-credits")
+                ui.onNodeWithText("00:12").performClick()
+                assertEquals(12L, seek)
+                ui.onNodeWithText("Spotify").performClick()
+                assertEquals("https://open.spotify.com/track/1234567890123456789012", opened)
+                assertNull(data.takeRequest().getHeader("Authorization"))
+                assertNull(site.takeRequest().getHeader("apikey"))
+            }
+        }
+    }
+
+    @Test fun `account stats retry and open rated films in the desktop app`() {
+        MockWebServer().use { server ->
+            val account = DesktopAccount(server.url("/").toString(), "public", cache.root)
+            server.loginResponses()
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setBody("""{"found":true,"watched_items":2,"watched_movies":2,"ratings_count":1,"average_rating":9,"total_position_seconds":7200,"catalog_movies":10}"""))
+            server.enqueue(MockResponse().setBody("""[{"rating":9,"count":1}]"""))
+            server.enqueue(MockResponse().setBody("""[{"media_id":314,"title":"Fixture movie","type":"movie","rating":9},{"media_id":315,"title":"Unavailable","type":"movie","rating":6}]"""))
+            repeat(2) { server.enqueue(MockResponse().setBody("[]")) }
+            val catalog = Catalog(listOf(title()), "fixture")
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Unexpected") }, false, {}, {}, account = account) }
+            ui.onNodeWithText("Account").performClick()
+            ui.onNodeWithText("Email").performTextInput("a@example.test")
+            ui.onNodeWithText("Password").performTextInput("secret")
+            ui.onNodeWithText("Sign in").performClick()
+            ui.waitUntil(10000) { account.summary != null && !account.busy }
+            ui.onNodeWithText("Your stats").performClick()
+            ui.waitUntilExactlyOneExists(hasText("Retry stats"), 10000)
+            ui.onNodeWithText("Retry stats").performClick()
+            ui.waitUntil(10000) { server.requestCount == 11 }
+            ui.waitUntilExactlyOneExists(hasText("2h 0m"), 10000)
+            ui.onNodeWithText("25 XPOP").assertExists()
+            ui.onNodeWithText("2 / 10").assertExists()
+            ui.onNodeWithText("Rating distribution").assertExists()
+            screenshot("desktop-stats")
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Fixture movie  ·  9/10"))
+            ui.onNodeWithText("Unavailable", substring = true).assertDoesNotExist()
+            ui.onNodeWithText("Fixture movie  ·  9/10").performClick()
+            ui.onNodeWithText("Watch film").assertIsDisplayed()
+        }
+    }
+
     @Test fun `soundtrack search and credits lead to profile and back to the same search`() {
         MockWebServer().use { server ->
             val film = title()

@@ -27,9 +27,37 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import tv.jumpflix.data.PlaybackSource
+import tv.jumpflix.data.CreditReference
+import tv.jumpflix.data.resumeKey
 
 internal data class DesktopPlayback(val title: String, val source: PlaybackSource, val fallbackUrl: String, val websiteUrl: URI,
-    val mediaId: String, val startSeconds: Long = 0)
+    val mediaId: String, val startSeconds: Long = 0) {
+    val credits: CreditReference? get() {
+        val key = resumeKey(mediaId)
+        return CreditReference.from(key.substringBefore(":ep:"), key.substringAfter(":ep:", "").ifEmpty { null })
+    }
+}
+
+internal class PlaybackTimeline {
+    var seconds by mutableLongStateOf(-1L)
+        private set
+    private var durationMs by mutableLongStateOf(0L)
+    var seekTo: ((Long) -> Unit)? by mutableStateOf(null)
+
+    fun update(position: Long, duration: Long) {
+        seconds = position / 1000
+        durationMs = duration
+    }
+
+    fun canSeek(time: Long) = seekTo != null && time in 0..86400 && time * 1000 < durationMs
+    fun seek(time: Long) { if (canSeek(time)) seekTo?.invoke(time) }
+}
+
+internal fun URI.withStart(seconds: Long): URI {
+    require(seconds in 0..86400)
+    val params = query.orEmpty().split('&').filter { it.isNotBlank() && !it.startsWith("start=") }
+    return URI(scheme, authority, path, (params + "start=$seconds").joinToString("&"), null)
+}
 
 internal fun websitePlayerUrl(slug: String, season: Int? = null, episode: Int? = null, start: Long = 0): URI {
     val kind = if (season == null) "movie" else "series"
@@ -61,12 +89,27 @@ internal suspend fun websitePlayerAvailable(url: URI) = withContext(Dispatchers.
 }
 
 @Composable
-internal fun EmbeddedVideo(playback: DesktopPlayback, onPosition: (Long, Long) -> Unit) {
+internal fun EmbeddedVideo(playback: DesktopPlayback, timeline: PlaybackTimeline, onPosition: (Long, Long) -> Unit) {
     val report by rememberUpdatedState(onPosition)
     var ready by remember(playback) { mutableStateOf(false) }
     var error by remember(playback) { mutableStateOf<String?>(null) }
     var page by remember(playback) { mutableStateOf<PlayerPage?>(null) }
     var view by remember(playback) { mutableStateOf<WebViewComponent?>(null) }
+    var hosted by remember(playback) { mutableStateOf(false) }
+    var hostedUrl by remember(playback) { mutableStateOf(playback.websiteUrl) }
+    DisposableEffect(view, ready, error, hosted) {
+        val engine = view
+        if (engine != null && ready && error == null) {
+            timeline.seekTo = { seconds ->
+                if (hosted) {
+                    // The website accepts a start position on the same player route.
+                    hostedUrl = playback.websiteUrl.withStart(seconds)
+                    engine.setUrl(hostedUrl.toASCIIString())
+                } else engine.eval("window.jumpflixSeek?.($seconds)")
+            }
+        }
+        onDispose { timeline.seekTo = null }
+    }
     DisposableEffect(playback) {
         val session = runCatching { PlayerPage(playback.source, playback.startSeconds) }.getOrNull()
         page = session
@@ -103,19 +146,26 @@ internal fun EmbeddedVideo(playback: DesktopPlayback, onPosition: (Long, Long) -
                         setPasswordManagerEnabled(false)
                         setDefaultContextMenuEnabled(false)
                         setNavigationHandler { event ->
-                            session.allowsNavigation(event.url()) || allowsWebsitePlayerNavigation(event.url(), playback.websiteUrl)
+                            session.allowsNavigation(event.url()) || allowsWebsitePlayerNavigation(event.url(), hostedUrl)
                         }
                         addJavascriptCallback("jumpflixPosition") { payload ->
                             val point = parsePlayerPosition(payload) ?: return@addJavascriptCallback
                             SwingUtilities.invokeLater {
-                                if (view === this) report(point.first, point.second)
+                                if (view === this) {
+                                    timeline.update(point.first, point.second)
+                                    report(point.first, point.second)
+                                }
                             }
                         }
                         addJavascriptCallback("jumpflixPlayerStatus") { payload ->
                             val status = runCatching { JSONObject(payload).getJSONArray("args").getString(0) }.getOrNull()
                             SwingUtilities.invokeLater {
+                                if (view !== this) return@invokeLater
                                 when (status) {
-                                    "ready", "hosted-ready" -> ready = true
+                                    "ready", "hosted-ready" -> {
+                                        hosted = status == "hosted-ready"
+                                        ready = true
+                                    }
                                     "error" -> error = "This stream could not be played here. Try opening it in your browser."
                                 }
                             }
@@ -210,6 +260,7 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
             <script>
             function onYouTubeIframeAPIReady() {
                 new YT.Player('video', {events: {onReady: ({target}) => {
+                    window.jumpflixSeek = seconds => target.seekTo(seconds, true);
                     setInterval(() => report(target.getCurrentTime(), target.getDuration()), 1000);
                 }}});
             }
@@ -217,7 +268,9 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
         """ else """
             <script src="https://player.vimeo.com/api/player.js"></script>
             <script>
-            new Vimeo.Player(document.getElementById('video')).on('timeupdate', e => report(e.seconds, e.duration));
+            const vimeo = new Vimeo.Player(document.getElementById('video'));
+            window.jumpflixSeek = seconds => vimeo.setCurrentTime(seconds);
+            vimeo.on('timeupdate', e => report(e.seconds, e.duration));
             </script>
         """
     } else {
@@ -228,6 +281,7 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
         $hls
         <script>
         const video = document.getElementById('video');
+        window.jumpflixSeek = seconds => { video.currentTime = seconds; };
         video.addEventListener('loadedmetadata', () => {
             if ($start > 0 && $start < video.duration) video.currentTime = $start;
         }, {once:true});
