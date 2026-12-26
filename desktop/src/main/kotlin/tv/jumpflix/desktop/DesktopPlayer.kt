@@ -29,6 +29,10 @@ import org.json.JSONObject
 import tv.jumpflix.data.PlaybackSource
 import tv.jumpflix.data.CreditReference
 import tv.jumpflix.data.resumeKey
+import tv.jumpflix.data.CatalogItem
+import tv.jumpflix.data.Season
+import tv.jumpflix.data.Episode
+import tv.jumpflix.xpop.watchKey
 
 internal data class DesktopPlayback(val title: String, val source: PlaybackSource, val fallbackUrl: String, val websiteUrl: URI,
     val mediaId: String, val startSeconds: Long = 0) {
@@ -38,7 +42,30 @@ internal data class DesktopPlayback(val title: String, val source: PlaybackSourc
     }
 }
 
+internal fun CatalogItem.desktopEpisode(season: Season, episode: Episode, start: Long): DesktopPlayback? {
+    val source = episode.playback?.takeIf { it.embeddedOnDesktop } ?: return null
+    if (paid || !available) return null
+    return DesktopPlayback(episode.title, source, if (source.native) url else source.url,
+        websitePlayerUrl(slug, season.number, episode.position, start), watchKey(id, null, episode.id), start)
+}
+
 internal class PlaybackTimeline {
+    var playing by mutableStateOf(false)
+        private set
+    var ended by mutableStateOf(false)
+        private set
+    var interaction by mutableIntStateOf(0)
+        private set
+    fun status(event: String) {
+        when (event) {
+            "playing" -> { playing = true; ended = false }
+            "pause" -> playing = false
+            "ended" -> { playing = false; ended = true }
+            "error", "seeking" -> { playing = false; ended = false }
+            "interaction" -> interaction++
+        }
+    }
+
     var seconds by mutableLongStateOf(-1L)
         private set
     private var durationMs by mutableLongStateOf(0L)
@@ -50,7 +77,12 @@ internal class PlaybackTimeline {
     }
 
     fun canSeek(time: Long) = seekTo != null && time in 0..86400 && time * 1000 < durationMs
-    fun seek(time: Long) { if (canSeek(time)) seekTo?.invoke(time) }
+    fun seek(time: Long) {
+        if (canSeek(time)) {
+            ended = false
+            seekTo?.invoke(time)
+        }
+    }
 }
 
 internal fun URI.withStart(seconds: Long): URI {
@@ -161,9 +193,11 @@ internal fun EmbeddedVideo(playback: DesktopPlayback, timeline: PlaybackTimeline
                             val status = runCatching { JSONObject(payload).getJSONArray("args").getString(0) }.getOrNull()
                             SwingUtilities.invokeLater {
                                 if (view !== this) return@invokeLater
+                                if (status != null) timeline.status(status)
                                 when (status) {
                                     "ready", "hosted-ready" -> {
                                         hosted = status == "hosted-ready"
+                                        if (hosted) eval(hostedPlayerEvents)
                                         ready = true
                                     }
                                     "error" -> error = "This stream could not be played here. Try opening it in your browser."
@@ -250,6 +284,24 @@ internal fun parsePlayerPosition(payload: String): Pair<Long, Long>? = runCatchi
     (time * 1000).toLong() to (duration * 1000).toLong()
 }.getOrNull()
 
+// The site emits hosted-ready on mount. Capture the media-player's events even if
+// the custom element is rendered later. Never infer an ending from a time update.
+private const val hostedPlayerEvents = """
+    (() => {
+        if (window.jumpflixEventsInstalled) return;
+        window.jumpflixEventsInstalled = true;
+        for (const name of ['playing', 'pause', 'ended', 'seeking', 'seeked']) {
+            document.addEventListener(name, event => {
+                const player = event.target;
+                if (player.localName !== 'media-player') return;
+                if (name === 'ended' && (player.seeking || !(player.duration > 0) ||
+                    player.currentTime < player.duration - 1)) return;
+                window.jumpflixPlayerStatus?.(name === 'seeked' ? (player.paused ? 'pause' : 'playing') : name);
+            }, true);
+        }
+    })()
+"""
+
 private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): String {
     require(source.embeddedOnDesktop)
     val content = if (embed != null) {
@@ -262,6 +314,10 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
                 new YT.Player('video', {events: {onReady: ({target}) => {
                     window.jumpflixSeek = seconds => target.seekTo(seconds, true);
                     setInterval(() => report(target.getCurrentTime(), target.getDuration()), 1000);
+                }, onStateChange: ({data}) => {
+                    if (data === 0) window.jumpflixPlayerStatus?.('ended');
+                    if (data === 1) window.jumpflixPlayerStatus?.('playing');
+                    if (data === 2) window.jumpflixPlayerStatus?.('pause');
                 }}});
             }
             </script><script src="https://www.youtube.com/iframe_api"></script>
@@ -271,6 +327,9 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
             const vimeo = new Vimeo.Player(document.getElementById('video'));
             window.jumpflixSeek = seconds => vimeo.setCurrentTime(seconds);
             vimeo.on('timeupdate', e => report(e.seconds, e.duration));
+            vimeo.on('play', () => window.jumpflixPlayerStatus?.('playing'));
+            vimeo.on('pause', () => window.jumpflixPlayerStatus?.('pause'));
+            vimeo.on('ended', () => window.jumpflixPlayerStatus?.('ended'));
             </script>
         """
     } else {
@@ -286,6 +345,12 @@ private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): Str
             if ($start > 0 && $start < video.duration) video.currentTime = $start;
         }, {once:true});
         video.addEventListener('timeupdate', () => report(video.currentTime, video.duration));
+        video.addEventListener('playing', () => window.jumpflixPlayerStatus?.('playing'));
+        video.addEventListener('pause', () => window.jumpflixPlayerStatus?.('pause'));
+        video.addEventListener('ended', () => {
+            if (video.ended && !video.seeking && video.duration > 0 && video.currentTime >= video.duration - 1)
+                window.jumpflixPlayerStatus?.('ended');
+        });
         video.addEventListener('error', () => window.jumpflixPlayerStatus?.('error'));
         if (${source.kind == "hls"} && !video.canPlayType('application/vnd.apple.mpegurl')) {
           if (window.Hls && Hls.isSupported()) {

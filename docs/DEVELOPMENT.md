@@ -180,7 +180,7 @@ website.
   unfinished episode, ignoring stale positions for completed episodes.
   Without a resume point, it suggests the episode after the furthest watched
   episode in catalog order. After the finale, it offers the first missed
-  episode or **Rewatch** from the beginning. Nothing starts automatically.
+  episode or **Rewatch** from the beginning. Opening details never starts playback.
 - Android guests use the existing 95% end threshold for local progress.
   Account completion still uses 85%. The main action and season selector are
   independent so browsing an older season keeps the resume shortcut available.
@@ -219,6 +219,24 @@ Saved playback time is the sum of account positions, so manually marked titles
 may contribute no time. Ratings and reviews link only to available catalog titles.
 The desktop UI tests use a mock account. Run `node scripts/test-player-bridge.mjs`
 for offline provider checks.
+
+## Episode autoplay and fullscreen in Alpha 33
+
+The shared next-episode picker follows the current playback key in catalog order
+across seasons. It skips missing sources, stops at external handoffs and never
+wraps to episode one. Autoplay starts the next episode at zero. The manual
+resume shortcut still uses the most recent unfinished position.
+
+Only a player end signal starts the eight-second countdown. The 85% watched
+threshold does not start it. Android rechecks series availability through the
+catalog API at the end of playback. A failed request leaves the player open.
+Desktop uses the loaded series. Backgrounding Android, leaving the desktop
+window or opening credits cancels the pending transition.
+
+The desktop fullscreen toolbar collapses after 1.6 seconds of playback inactivity
+with a 100 ms transition. Pausing, moving to the top edge or using a navigation
+key reveals it. Escape closes credits or cancels the countdown first, then exits
+fullscreen, then closes playback.
 
 ## XPOP
 

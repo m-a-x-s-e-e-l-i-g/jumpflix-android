@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package tv.jumpflix.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -14,6 +18,10 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
@@ -33,6 +41,7 @@ import coil3.compose.AsyncImage
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import tv.jumpflix.data.*
 import tv.jumpflix.xpop.watchKey
 import tv.jumpflix.ui.*
@@ -55,18 +64,46 @@ internal fun DesktopApp(repository: CatalogClient, account: DesktopAccount, full
         catch (failure: Exception) { error = failure.message ?: "Could not refresh the catalog." }
         finally { loading = false }
     }
-    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account, musicRepository = account.music)
+    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account,
+        musicRepository = account.music, windowFocused = LocalWindowInfo.current.isWindowFocused)
+}
+
+@Composable
+private fun UpNext(choice: EpisodeChoice, cancel: () -> Unit, play: () -> Unit) {
+    var remaining by remember(choice) { mutableIntStateOf(AUTOPLAY_SECONDS) }
+    val first = remember { FocusRequester() }
+    val advance by rememberUpdatedState(play)
+    LaunchedEffect(choice) {
+        first.requestFocus()
+        while (remaining > 0) {
+            delay(1000)
+            remaining--
+        }
+        advance()
+    }
+    Row(Modifier.fillMaxWidth().background(Surface).padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("${choice.label}  ·  Playing in ${remaining}s", color = Muted)
+            Text(choice.episode.title, color = Ink, style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TvButton("Cancel", modifier = Modifier.focusRequester(first), onClick = cancel)
+        TvButton("Play now", Icons.Outlined.PlayArrow, active = true, onClick = play)
+    }
 }
 
 private enum class Destination(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Library("My list", Icons.Outlined.BookmarkBorder), Account("Account", Icons.Outlined.Person), About("About", Icons.Outlined.Info),
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, refresh: () -> Unit,
     series: suspend (String) -> CatalogItem, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit,
-    player: (@Composable (DesktopPlayback) -> Unit)? = null,
-    account: DesktopAccount = remember { DesktopAccount.configured() }, musicRepository: MusicSearchRepository? = null) {
+    player: (@Composable PlaybackTimeline.(DesktopPlayback) -> Unit)? = null,
+    account: DesktopAccount = remember { DesktopAccount.configured() }, musicRepository: MusicSearchRepository? = null,
+    windowFocused: Boolean = true) {
     val font = FontFamily(Font(Res.font.noto_sans))
     val wordmark = FontFamily(Font(Res.font.bebas_neue))
     JumpflixMaterialTheme(font) {
@@ -85,6 +122,12 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         val visible = remember(catalog) { catalog?.visibleItems.orEmpty() }
         val people = remember(visible) { buildPeopleIndex(visible).associateBy { it.key } }
         var trail by remember { mutableStateOf(BrowseTrail()) }
+        val timeline = remember(playback) { PlaybackTimeline() }
+        var toolbarHidden by remember(playback, fullscreen) { mutableStateOf(false) }
+        var cancelNext by remember(playback, timeline.ended) { mutableStateOf(false) }
+        val upcoming = remember(selected, playback, timeline.ended) {
+            if (timeline.ended) playback?.let { selected?.nextEpisode(it.mediaId) } else null
+        }
         var creditsOpen by remember(playback) { mutableStateOf(false) }
         var statsOpen by remember(account.profile?.id) { mutableStateOf(false) }
         val creditsFocus = remember { FocusRequester() }
@@ -156,10 +199,19 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         }
         Box(Modifier.fillMaxSize().background(Background).onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            if (playback != null) {
+                timeline.status("interaction")
+                if (toolbarHidden && event.key != Key.F11 && event.key != Key.Escape) {
+                    toolbarHidden = false
+                    return@onPreviewKeyEvent true
+                }
+            }
             when (event.key) {
                 Key.F11 -> { toggleFullscreen(); true }
                 Key.Escape -> when {
                     creditsOpen -> { closeCredits(); true }
+                    upcoming != null && !cancelNext -> { cancelNext = true; true }
+                    playback != null && fullscreen -> { toggleFullscreen(); true }
                     playback != null -> { playback = null; true }
                     selected != null || person != null -> { back(); true }
                     statsOpen -> { statsOpen = false; true }
@@ -177,49 +229,84 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp).zIndex(1f))
             val playing = playback
             if (playing != null) {
-                val backFocus = remember { FocusRequester() }
-                val timeline = remember(playing) { PlaybackTimeline() }
-                val reference = remember(playing) { playing.credits }
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvButton("Back", Icons.AutoMirrored.Outlined.ArrowBack, Modifier.focusRequester(backFocus)) { playback = null }
-                        Text(playing.title, Modifier.weight(1f), color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (reference != null) {
-                            TvButton(if (reference.type == "movie") "Spots & songs" else "Spots",
-                                modifier = Modifier.focusRequester(creditsFocus), active = creditsOpen) { creditsOpen = !creditsOpen }
-                        }
-                        TvButton(if (fullscreen) "Windowed" else "Fullscreen",
-                            if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, onClick = toggleFullscreen)
-                        TvButton("Open in browser", Icons.AutoMirrored.Outlined.OpenInNew) {
-                            playback = null
-                            open(playing.fallbackUrl)
+                key(playing) {
+                    val backFocus = remember { FocusRequester() }
+                    val hiddenFocus = remember { FocusRequester() }
+                    val canHide = fullscreen && timeline.playing && !creditsOpen
+                    LaunchedEffect(canHide, timeline.interaction) {
+                        toolbarHidden = false
+                        if (canHide) {
+                            delay(1600)
+                            toolbarHidden = true
                         }
                     }
-                    Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            if (player != null) player(playing) else {
-                                var lastUpload by remember(playing) { mutableLongStateOf(0L) }
-                                EmbeddedVideo(playing, timeline) { position, duration ->
-                                    if (playback == playing && account.profile != null) {
-                                        val previouslySeen = account.seen(playing.mediaId)
-                                        account.record(playing.mediaId, playing.title, position, duration)
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastUpload >= 30_000 || (!previouslySeen && account.seen(playing.mediaId))) {
-                                            lastUpload = now
-                                            scope.launch { account.flush() }
-                                        }
-                                    }
+                    LaunchedEffect(upcoming, windowFocused, creditsOpen) {
+                        if (upcoming != null && (!windowFocused || creditsOpen)) cancelNext = true
+                    }
+                    val reference = remember(playing) { playing.credits }
+                    Column(Modifier.fillMaxSize()) {
+                        AnimatedVisibility(!toolbarHidden, enter = expandVertically(tween(100)),
+                            exit = shrinkVertically(tween(100))) {
+                            Row(Modifier.fillMaxWidth()
+                                .onPointerEvent(PointerEventType.Move) { if (!toolbarHidden) timeline.status("interaction") }
+                                .padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TvButton("Back", Icons.AutoMirrored.Outlined.ArrowBack, Modifier.focusRequester(backFocus)) { playback = null }
+                                Text(playing.title, Modifier.weight(1f), color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (reference != null) {
+                                    TvButton(if (reference.type == "movie") "Spots & songs" else "Spots",
+                                        modifier = Modifier.focusRequester(creditsFocus), active = creditsOpen) { creditsOpen = !creditsOpen }
                                 }
-                                DisposableEffect(playing) { onDispose { scope.launch { account.flush() } } }
+                                TvButton(if (fullscreen) "Windowed" else "Fullscreen",
+                                    if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, onClick = toggleFullscreen)
+                                TvButton("Open in browser", Icons.AutoMirrored.Outlined.OpenInNew) {
+                                    playback = null
+                                    open(playing.fallbackUrl)
+                                }
                             }
                         }
-                        if (creditsOpen && reference != null) {
-                            DesktopCredits(reference, account.credits, timeline, open, ::closeCredits)
+                        if (toolbarHidden) {
+                            Box(Modifier.fillMaxWidth().height(5.dp).background(Color.Black)
+                                .onPointerEvent(PointerEventType.Move) { timeline.status("interaction") }
+                                .onPointerEvent(PointerEventType.Press) { timeline.status("interaction") }
+                                .focusRequester(hiddenFocus).focusable())
+                        }
+                        val showNext = upcoming != null && !cancelNext && !creditsOpen && windowFocused
+                        if (upcoming != null && showNext) {
+                            UpNext(upcoming, cancel = { cancelNext = true }) {
+                                if (playback == playing && timeline.ended && !cancelNext) {
+                                    selected?.desktopEpisode(upcoming.season, upcoming.episode, upcoming.startSeconds)?.let { playback = it }
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                if (player != null) timeline.player(playing) else {
+                                    var lastUpload by remember(playing) { mutableLongStateOf(0L) }
+                                    EmbeddedVideo(playing, timeline) { position, duration ->
+                                        if (playback == playing && account.profile != null) {
+                                            val previouslySeen = account.seen(playing.mediaId)
+                                            account.record(playing.mediaId, playing.title, position, duration)
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastUpload >= 30_000 || (!previouslySeen && account.seen(playing.mediaId))) {
+                                                lastUpload = now
+                                                scope.launch { account.flush() }
+                                            }
+                                        }
+                                    }
+                                    DisposableEffect(playing) { onDispose { scope.launch { account.flush() } } }
+                                }
+                            }
+                            if (creditsOpen && reference != null) {
+                                DesktopCredits(reference, account.credits, timeline, open, ::closeCredits)
+                            }
                         }
                     }
+                    LaunchedEffect(toolbarHidden, upcoming, cancelNext) {
+                        if (toolbarHidden) hiddenFocus.requestFocus()
+                        else if (!creditsOpen && (upcoming == null || cancelNext)) backFocus.requestFocus()
+                    }
                 }
-                LaunchedEffect(playing) { backFocus.requestFocus() }
                 return@Box
             }
             Row(Modifier.fillMaxSize()) {
@@ -233,7 +320,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 32", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 33", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
@@ -420,11 +507,7 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
     val selectedSeason = seasons.firstOrNull { it.number == seasonNumber } ?: choice?.season ?: seasons.firstOrNull()
     fun playEpisode(season: Season, episode: Episode, start: Long) {
         val source = episode.playback ?: return
-        if (source.embeddedOnDesktop) {
-            play(DesktopPlayback(episode.title, source, if (source.native) film.url else source.url,
-                websitePlayerUrl(film.slug, season.number, episode.position, start),
-                watchKey(film.id, null, episode.id), start))
-        } else open(source.url)
+        film.desktopEpisode(season, episode, start)?.let(play) ?: open(source.url)
     }
     LazyColumn(contentPadding = PaddingValues(30.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item {

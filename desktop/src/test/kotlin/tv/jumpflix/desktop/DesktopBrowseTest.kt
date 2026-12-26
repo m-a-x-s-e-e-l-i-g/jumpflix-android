@@ -25,6 +25,73 @@ class DesktopBrowseTest {
     private fun title() = fixture().visibleItems.first { !it.paid && it.type == "movie" && it.playback?.kind == "youtube" }
         .copy(id = "movie:314", title = "Fixture movie", description = "Fixture", creators = listOf("André West"), starring = emptyList())
 
+    @Test fun `autoplay waits for the real end supports escape and crosses seasons once`() {
+        val source = title().playback
+        val show = title().copy(id = "series:27", type = "series", playback = null,
+            seasons = listOf(Season(1, "Season 1", listOf(Episode("first", "First", 1, source))),
+                Season(2, "Season 2", listOf(Episode("second", "Second", 3, source),
+                    Episode("last", "Last", 4, source)))))
+        val catalog = Catalog(listOf(show), "fixture")
+        lateinit var clock: PlaybackTimeline
+        val focused = androidx.compose.runtime.mutableStateOf(true)
+        ui.setContent { DesktopBrowse(catalog, false, null, {}, { show }, false, {}, {},
+            player = { clock = this; androidx.compose.material3.Text("Playing ${it.mediaId}") },
+            windowFocused = focused.value) }
+        ui.onNodeWithText("Search").performClick()
+        ui.onNodeWithTag("poster-series:27").performClick()
+        ui.onNodeWithText("Play  ·  S1 E1").performClick()
+        ui.runOnIdle { clock.update(99_000, 100_000); clock.status("pause") }
+        ui.onNodeWithText("Cancel").assertDoesNotExist()
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        ui.mainClock.advanceTimeBy(9000)
+        ui.onNodeWithText("Playing series:27:ep:first").assertExists()
+        ui.onNodeWithText("Cancel").assertDoesNotExist()
+        ui.runOnIdle { clock.status("playing") }
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Play now").performClick()
+        ui.onNodeWithText("Playing series:27:ep:second").assertExists()
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Cancel").assertExists()
+        ui.runOnIdle { focused.value = false }
+        ui.onNodeWithText("Cancel").assertDoesNotExist()
+        ui.runOnIdle { focused.value = true }
+        ui.mainClock.advanceTimeBy(9000)
+        ui.onNodeWithText("Playing series:27:ep:second").assertExists()
+        ui.runOnIdle { clock.status("playing") }
+        ui.runOnIdle { clock.status("ended") }
+        ui.mainClock.advanceTimeBy(9000)
+        ui.onNodeWithText("Playing series:27:ep:last").assertExists()
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Play now").assertDoesNotExist()
+    }
+
+    @Test fun `fullscreen toolbar hides during playback and escape exits fullscreen before leaving the player`() {
+        val catalog = Catalog(listOf(title()), "fixture")
+        val full = androidx.compose.runtime.mutableStateOf(false)
+        lateinit var clock: PlaybackTimeline
+        ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Unexpected") }, full.value, { full.value = !full.value },
+            {}, player = { clock = this; androidx.compose.material3.Text("Video") }) }
+        ui.onNodeWithText("Search").performClick()
+        ui.onNodeWithTag("poster-movie:314").performClick()
+        ui.onNodeWithText("Watch film").performClick()
+        ui.onNodeWithText("Fullscreen").performClick()
+        ui.runOnIdle { clock.status("playing") }
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(2100)
+        ui.waitUntilDoesNotExist(hasText("Windowed"), 3000)
+        ui.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        ui.onNodeWithText("Windowed").assertIsDisplayed()
+        ui.runOnIdle { clock.status("pause") }
+        ui.mainClock.advanceTimeBy(2100)
+        ui.onNodeWithText("Windowed").assertIsDisplayed()
+        ui.onRoot().performKeyInput { pressKey(Key.Escape) }
+        ui.onNodeWithText("Fullscreen").assertIsDisplayed()
+        ui.onNodeWithText("Video").assertExists()
+        ui.onRoot().performKeyInput { pressKey(Key.Escape) }
+        ui.onNodeWithText("Watch film").assertIsDisplayed()
+    }
+
     @Test fun `player keeps episode on screen and Escape closes credits first`() {
         MockWebServer().use { server ->
             val base = server.url("/").toString().trimEnd('/')

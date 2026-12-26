@@ -16,7 +16,7 @@ internal fun embedDocument(source: PlaybackSource, startSeconds: Long): String {
         function updateState(){if(!player||!player.getCurrentTime||!window.jumpflixState.ready)return;
           var s=window.jumpflixState;
           s.position=player.getCurrentTime();s.duration=player.getDuration();
-          s.paused=player.getPlayerState()!==1;s.rate=player.getPlaybackRate();s.muted=player.isMuted();
+          s.ended=player.getPlayerState()===0;s.paused=player.getPlayerState()!==1;s.rate=player.getPlaybackRate();s.muted=player.isMuted();
           s.rates=player.getAvailablePlaybackRates();
         }
         function onYouTubeIframeAPIReady() {
@@ -61,9 +61,9 @@ internal fun embedDocument(source: PlaybackSource, startSeconds: Long): String {
         <script src="https://player.vimeo.com/api/player.js"></script><script>
         var player=new Vimeo.Player('player');
         player.on('timeupdate',function(data){window.jumpflixState.position=data.seconds;window.jumpflixState.duration=data.duration;});
-        player.on('play',function(){window.jumpflixState.paused=false;});
+        player.on('play',function(){window.jumpflixState.ended=false;window.jumpflixState.paused=false;});
         player.on('pause',function(){window.jumpflixState.paused=true;});
-        player.on('ended',function(){window.jumpflixState.paused=true;});
+        player.on('ended',function(){window.jumpflixState.ended=true;window.jumpflixState.paused=true;});
         player.on('playbackratechange',function(data){window.jumpflixState.rate=data.playbackRate;});
         player.on('volumechange',function(){player.getMuted().then(function(v){window.jumpflixState.muted=v;}).catch(function(){});});
         player.on('error',jumpflixVimeoError);

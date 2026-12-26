@@ -35,6 +35,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -53,6 +56,8 @@ import org.json.JSONTokener
 import tv.jumpflix.R
 import tv.jumpflix.BuildConfig
 import tv.jumpflix.data.LibraryStore
+import tv.jumpflix.data.CatalogRepository
+import tv.jumpflix.data.nextEpisode
 import tv.jumpflix.data.PlaybackSource
 import tv.jumpflix.data.CreditReference
 import tv.jumpflix.data.VideoCredits
@@ -92,6 +97,9 @@ class PlaybackActivity : ComponentActivity() {
     private var snapshot = PlaybackSnapshot()
     private var xpopOwner: String? = null
     private var completionQueued = false
+    private var endHandled = false
+    private var nextRequest: Job? = null
+    private var countdown: android.app.AlertDialog? = null
     private var accountWatchKey = ""
     private var revealingTouch = false
     private var revealingKey = KeyEvent.KEYCODE_UNKNOWN
@@ -380,6 +388,7 @@ class PlaybackActivity : ComponentActivity() {
             renderPlayback(PlaybackSnapshot(video.currentPosition.coerceAtLeast(0), video.duration.coerceAtLeast(0), !video.playWhenReady || video.playbackState == Player.STATE_ENDED,
                 video.playbackParameters.speed, video.volume == 0f, video.playbackState != Player.STATE_IDLE))
             if (save) recordProgress(forceSave)
+            checkEpisodeEnd(video.playbackState == Player.STATE_ENDED)
         }
         web?.evaluateJavascript("JSON.stringify(window.jumpflixState || {})") { encoded ->
             if (isDestroyed) return@evaluateJavascript
@@ -395,6 +404,44 @@ class PlaybackActivity : ComponentActivity() {
                     else "The provider cannot play this video here. Choose Provider to continue.")
                 else if (state.optBoolean("controlError")) showStatus("That control is unavailable for this video. You can also use the provider controls.")
                 else if (snapshot.ready) { status.text = ""; status.visibility = View.GONE }
+                checkEpisodeEnd(snapshot.ready && !state.optBoolean("error") && state.optBoolean("ended"))
+            }
+        }
+    }
+
+    private fun cancelNextEpisode() {
+        nextRequest?.cancel()
+        nextRequest = null
+        countdown?.dismiss()
+        countdown = null
+    }
+
+    private fun checkEpisodeEnd(ended: Boolean) {
+        val slug = intent.getStringExtra("seriesSlug") ?: return
+        if (!ended) {
+            if (endHandled && !snapshot.paused) {
+                cancelNextEpisode()
+                endHandled = false
+            }
+            return
+        }
+        if (endHandled || isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        endHandled = true
+        recordProgress(true)
+        if (creditsView.dialogOpen || !hasWindowFocus()) return
+        nextRequest = lifecycleScope.launch {
+            // Recheck availability before advancing. Never open an external provider automatically.
+            val series = try { CatalogRepository(applicationContext).series(slug) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { return@launch }
+            val next = series.nextEpisode(playbackKey) ?: return@launch
+            if (!hasWindowFocus() || isFinishing || creditsView.dialogOpen ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+            countdown = nextEpisodeDialog(next) {
+                val key = "$itemId:season:${next.season.number}:ep:${next.episode.id}"
+                open(this@PlaybackActivity, itemId, key, next.episode.title, requireNotNull(next.episode.playback),
+                    next.startSeconds, slug)
+                finish()
             }
         }
     }
@@ -435,6 +482,10 @@ class PlaybackActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); adaptPlayerLayout() }
 
     override fun onStart() { super.onStart(); web?.onResume(); revealControls(); handler.post(poll) }
+    override fun onPause() {
+        cancelNextEpisode()
+        super.onPause()
+    }
     override fun onStop() {
         updatePlayback(true); player?.pause(); sendWebCommand("pause"); web?.onPause()
         handler.removeCallbacks(poll); handler.removeCallbacks(hideChrome); touching = false
@@ -448,11 +499,13 @@ class PlaybackActivity : ComponentActivity() {
     }
 
     companion object {
-        fun open(context: Context, itemId: String, key: String, title: String, source: PlaybackSource, startSeconds: Long? = null) {
+        fun open(context: Context, itemId: String, key: String, title: String, source: PlaybackSource,
+            startSeconds: Long? = null, seriesSlug: String? = null) {
             if (source.kind == "external") { openExternal(context, source.urlAt(startSeconds)); return }
             context.startActivity(Intent(context, PlaybackActivity::class.java).putExtra("itemId", itemId).putExtra("key", key)
                 .putExtra("title", title).putExtra("kind", source.kind).putExtra("url", source.url)
                 .putExtra("startSeconds", startSeconds ?: -1L)
+                .putExtra("seriesSlug", seriesSlug)
                 .putExtra("watchKey", watchKey(itemId, source, if (key.contains(":ep:")) key.substringAfterLast(":ep:") else null)))
         }
     }

@@ -47,6 +47,11 @@ test('YouTube delegates its controls to JUMPFLIX while SDK commands still drive 
   command('rate', 1.5); assert.equal(video.rate, 1);
   command('rate', 2); assert.equal(video.rate, 2);
   command('mute'); assert.equal(page.window.jumpflixState.muted, true);
+  video.state = 2; options.events.onStateChange();
+  assert.equal(page.window.jumpflixState.ended, false);
+  video.state = 0; options.events.onStateChange();
+  assert.equal(page.window.jumpflixState.ended, true);
+  command('play'); assert.equal(page.window.jumpflixState.ended, false);
 });
 
 function vimeoPage() {
@@ -62,8 +67,16 @@ function vimeoPage() {
     pause() { this.paused = true; events.pause(); return Promise.resolve(); },
     setPlaybackRate: () => Promise.reject(new Error('Owner disabled speed'))
   };
-  return { page: document('vimeo', { Vimeo: { Player: function () { return video; } } }), video };
+  return { page: document('vimeo', { Vimeo: { Player: function () { return video; } } }), video, events };
 }
+
+test('Android Vimeo marks an actual end, never just a paused position', async () => {
+  const { page, events } = vimeoPage(); await flush();
+  events.play(); events.timeupdate({ seconds: 60, duration: 60 }); events.pause();
+  assert.equal(page.window.jumpflixState.ended, false);
+  events.ended(); assert.equal(page.window.jumpflixState.ended, true);
+  events.play(); assert.equal(page.window.jumpflixState.ended, false);
+});
 
 test('Vimeo mute, seeking, and unavailable speed keep playback state intact', async () => {
   const { page, video } = vimeoPage(); await flush();
@@ -114,18 +127,22 @@ function desktopPlayer(marker, overrides) {
 }
 
 test('Desktop YouTube credit seek calls the player and reports the new position', () => {
-  let time = 0, tick, reported;
+  let time = 0, tick, reported, state;
   const target = { seekTo(seconds, allow) { assert.equal(allow, true); time = seconds; },
     getCurrentTime: () => time, getDuration: () => 400 };
   const page = desktopPlayer('function onYouTubeIframeAPIReady', {
     setInterval(callback) { tick = callback; },
-    YT: { Player: function (_, options) { options.events.onReady({ target }); } }
+    YT: { Player: function (_, options) { options.events.onReady({ target }); state = options.events.onStateChange; } }
   });
   page.window.jumpflixPosition = seconds => { reported = seconds; };
   page.onYouTubeIframeAPIReady();
   page.window.jumpflixSeek(208);
   tick();
   assert.equal(reported, 208);
+  const messages = [];
+  page.window.jumpflixPlayerStatus = status => messages.push(status);
+  for (const data of [1, 2, 3, 0]) state({ data });
+  assert.deepEqual(messages, ['playing', 'pause', 'ended']);
 });
 
 test('Desktop Vimeo seek and playback updates stay connected', () => {
@@ -144,4 +161,28 @@ test('Desktop direct video allows returning to the first credit after resume', (
   const page = desktopPlayer('const video =', { document: { getElementById: () => video } });
   page.window.jumpflixSeek(0);
   assert.equal(video.currentTime, 0);
+});
+
+test('Desktop does not trigger autoplay on transient HLS ended events or seeks', () => {
+  const events = {}, messages = [];
+  const video = { addEventListener(name, fn) { events[name] = fn; }, currentTime: 85, duration: 100, ended: true };
+  const page = desktopPlayer('const video =', { document: { getElementById: () => video } });
+  page.window.jumpflixPlayerStatus = status => messages.push(status);
+  events.playing(); events.ended(); events.pause();
+  video.currentTime = 100; video.seeking = true; events.ended();
+  assert.deepEqual(messages, ['playing', 'pause']);
+  video.seeking = false; events.ended();
+  assert.equal(messages.at(-1), 'ended');
+});
+
+test('Hosted player only forwards verified endings from the media player', () => {
+  const events = {}, messages = [];
+  const bridge = desktop.match(/const val hostedPlayerEvents = """([\s\S]*?)"""/)[1];
+  vm.runInNewContext(bridge, { window: { jumpflixPlayerStatus: name => messages.push(name) },
+    document: { addEventListener(name, fn) { events[name] = fn; } } });
+  const target = { localName: 'video', currentTime: 89, duration: 90 };
+  events.ended({ target });
+  target.localName = 'media-player'; target.seeking = true; events.ended({ target });
+  target.seeking = false; events.playing({ target }); events.ended({ target });
+  assert.deepEqual(messages, ['playing', 'ended']);
 });

@@ -31,3 +31,23 @@ fun completedEpisodes(id: String, progress: List<Progress>, watched: Set<String>
     val completed = watched.asSequence().filter { it.startsWith("$id:") }.map(::resumeKey).toMutableSet()
     return progress.asSequence().filter { it.itemId == id && it.finished }.mapTo(completed) { resumeKey(it.key) }
 }
+
+const val AUTOPLAY_SECONDS = 8
+
+/** Follow the episode that actually ended, independent of the viewer's watch history. */
+fun CatalogItem.nextEpisode(currentKey: String): EpisodeChoice? {
+    if (type != "series" || paid || !available) return null
+    val current = resumeKey(currentKey)
+    var found = false
+    for (season in availableSeasons) for (episode in season.episodes) {
+        val key = "$id:ep:${episode.id}"
+        if (key == current) {
+            found = true
+        } else if (found) {
+            // Only an explicit user action can hand off to another app.
+            if (episode.playback?.kind == "external") return null
+            return EpisodeChoice(season, episode, "Next episode", 0)
+        }
+    }
+    return null
+}

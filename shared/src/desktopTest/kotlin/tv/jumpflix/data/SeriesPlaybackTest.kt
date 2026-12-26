@@ -40,6 +40,19 @@ class SeriesPlaybackTest {
         assertEquals(0L, choice.startSeconds)
     }
 
+    @Test fun nextEpisodeUsesTheCurrentKeyAcrossSeasonBoundariesAndNeverLoops() {
+        assertEquals("b", series.nextEpisode("series:4:season:1:ep:a")?.episode?.id)
+        assertEquals("c", series.nextEpisode("series:4:ep:b")?.episode?.id)
+        assertNull(series.nextEpisode("series:4:ep:c"))
+        assertNull(series.nextEpisode("series:5:ep:a"))
+        assertNull(series.nextEpisode("series:4:ep:hidden"))
+        assertNull(series.copy(paid = true).nextEpisode("series:4:ep:a"))
+        assertNull(series.copy(available = false).nextEpisode("series:4:ep:a"))
+        val other = Episode("outside", "Link", 3, PlaybackSource("external", "https://example.test/"))
+        assertNull(series.copy(seasons = listOf(series.seasons.first(), Season(2, "Links", listOf(other))))
+            .nextEpisode("series:4:ep:a"))
+    }
+
     @Test fun noShortcutForPaidUnavailableOrEmptyTitles() {
         for (item in listOf(series.copy(paid = true), series.copy(available = false),
             series.copy(type = "movie"), series.copy(seasons = emptyList()))) {

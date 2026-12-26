@@ -49,6 +49,15 @@ the panel. Under **Account → Your stats**, explore your viewing progress, rati
 reviews and contributions. Android TV now focuses the active season when you
 select **Episodes**.
 
+In the Alpha 33 source, the next episode starts eight seconds after the player
+finishes and finds a playable successor. Choose **Play now** to skip the wait
+or **Cancel** to stay here. Back on Android and Escape on desktop also cancel
+the countdown. At the end of the series playback stops.
+
+During fullscreen playback on desktop, move the pointer to the top edge or
+press an arrow key to reveal the toolbar. Escape leaves fullscreen before
+closing playback. F11 toggles fullscreen.
+
 ## A look inside
 
 <table>

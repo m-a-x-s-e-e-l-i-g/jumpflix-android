@@ -487,7 +487,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                     if (choice != null) {
                         SeriesPlayAction(choice, tv) { episode, number, start ->
                             val key = "${item.id}:season:$number:ep:${episode.id}"
-                            PlaybackActivity.open(context, item.id, key, episode.title, requireNotNull(episode.playback), start)
+                            PlaybackActivity.open(context, item.id, key, episode.title, requireNotNull(episode.playback), start, item.slug)
                         }
                     } else item.playback?.takeIf { item.available }?.let { source ->
                         val progress = state.progress.firstOrNull { it.key == item.id }
@@ -531,8 +531,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                 EpisodeRow(episode, state.progress.firstOrNull { resumeKey(it.key) == resumeKey(key) }, watched, item.available, tv, expanded,
                     { expandedEpisode = if (expanded) null else episode.id }, { start ->
                         episode.playback?.let { source ->
-                            if (start != null) PlaybackActivity.open(context, item.id, key, episode.title, source, start)
-                            else play(source, key, episode.title)
+                            PlaybackActivity.open(context, item.id, key, episode.title, source, start, item.slug)
                         }
                     }) {
                     var showCredits by remember(item.id, episode.id) { mutableStateOf(false) }
@@ -544,7 +543,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                         if (!item.available || episode.playback == null) Text("This episode is currently unavailable.", color = Muted, style = MaterialTheme.typography.bodySmall)
                         if (showCredits) CreditReference.from(item.id, episode.id)?.let { reference ->
                             VideoCreditsSection(reference, tv, item.available && !item.paid && episode.playback != null) { seconds ->
-                                episode.playback?.let { PlaybackActivity.open(context, item.id, key, episode.title, it, seconds) }
+                                episode.playback?.let { PlaybackActivity.open(context, item.id, key, episode.title, it, seconds, item.slug) }
                             }
                         }
                     }
