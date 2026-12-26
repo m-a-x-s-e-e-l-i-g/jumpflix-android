@@ -49,10 +49,15 @@ the panel. Under **Account → Your stats**, explore your viewing progress, rati
 reviews and contributions. Android TV now focuses the active season when you
 select **Episodes**.
 
-In the Alpha 33 source, the next episode starts eight seconds after the player
-finishes and finds a playable successor. Choose **Play now** to skip the wait
+In the Alpha 34 source, open **Settings → Autoplay next episode** to choose
+**Off**, **5s**, **8s** (default) or **15s**. Each device remembers its own choice,
+including when signed out. The timer starts only after the episode finishes
+and a playable successor is available. Choose **Play now** to skip the wait
 or **Cancel** to stay here. Back on Android and Escape on desktop also cancel
 the countdown. At the end of the series playback stops.
+
+On Android TV, open a poster on Home and press Back from the details to
+return to that poster, even after shuffling Explore.
 
 During fullscreen playback on desktop, move the pointer to the top edge or
 press an arrow key to reveal the toolbar. Escape leaves fullscreen before

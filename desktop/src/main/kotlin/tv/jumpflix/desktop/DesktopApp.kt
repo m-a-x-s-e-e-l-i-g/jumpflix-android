@@ -65,15 +65,15 @@ internal fun DesktopApp(repository: CatalogClient, account: DesktopAccount, full
         finally { loading = false }
     }
     DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account,
-        musicRepository = account.music, windowFocused = LocalWindowInfo.current.isWindowFocused)
+        autoplayStore = remember { DesktopAutoplay() }, musicRepository = account.music, windowFocused = LocalWindowInfo.current.isWindowFocused)
 }
 
 @Composable
-private fun UpNext(choice: EpisodeChoice, cancel: () -> Unit, play: () -> Unit) {
-    var remaining by remember(choice) { mutableIntStateOf(AUTOPLAY_SECONDS) }
+private fun UpNext(choice: EpisodeChoice, seconds: Int, cancel: () -> Unit, play: () -> Unit) {
+    var remaining by remember(choice, seconds) { mutableIntStateOf(seconds) }
     val first = remember { FocusRequester() }
     val advance by rememberUpdatedState(play)
-    LaunchedEffect(choice) {
+    LaunchedEffect(choice, seconds) {
         first.requestFocus()
         while (remaining > 0) {
             delay(1000)
@@ -94,7 +94,7 @@ private fun UpNext(choice: EpisodeChoice, cancel: () -> Unit, play: () -> Unit) 
 }
 
 private enum class Destination(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Library("My list", Icons.Outlined.BookmarkBorder), Account("Account", Icons.Outlined.Person), About("About", Icons.Outlined.Info),
+    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Library("My list", Icons.Outlined.BookmarkBorder), Account("Account", Icons.Outlined.Person), Settings("Settings", Icons.Outlined.Settings),
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -103,7 +103,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
     series: suspend (String) -> CatalogItem, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit,
     player: (@Composable PlaybackTimeline.(DesktopPlayback) -> Unit)? = null,
     account: DesktopAccount = remember { DesktopAccount.configured() }, musicRepository: MusicSearchRepository? = null,
-    windowFocused: Boolean = true) {
+    windowFocused: Boolean = true, autoplayStore: DesktopAutoplay? = null) {
     val font = FontFamily(Font(Res.font.noto_sans))
     val wordmark = FontFamily(Font(Res.font.bebas_neue))
     JumpflixMaterialTheme(font) {
@@ -125,8 +125,9 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
         val timeline = remember(playback) { PlaybackTimeline() }
         var toolbarHidden by remember(playback, fullscreen) { mutableStateOf(false) }
         var cancelNext by remember(playback, timeline.ended) { mutableStateOf(false) }
-        val upcoming = remember(selected, playback, timeline.ended) {
-            if (timeline.ended) playback?.let { selected?.nextEpisode(it.mediaId) } else null
+        var autoplay by remember(autoplayStore) { mutableStateOf(autoplayStore?.read() ?: Autoplay.Default) }
+        val upcoming = remember(selected, playback, timeline.ended, autoplay) {
+            if (timeline.ended && autoplay != Autoplay.Off) playback?.let { selected?.nextEpisode(it.mediaId) } else null
         }
         var creditsOpen by remember(playback) { mutableStateOf(false) }
         var statsOpen by remember(account.profile?.id) { mutableStateOf(false) }
@@ -273,7 +274,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                         }
                         val showNext = upcoming != null && !cancelNext && !creditsOpen && windowFocused
                         if (upcoming != null && showNext) {
-                            UpNext(upcoming, cancel = { cancelNext = true }) {
+                            UpNext(upcoming, autoplay.seconds, cancel = { cancelNext = true }) {
                                 if (playback == playing && timeline.ended && !cancelNext) {
                                     selected?.desktopEpisode(upcoming.season, upcoming.episode, upcoming.startSeconds)?.let { playback = it }
                                 }
@@ -320,7 +321,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 33", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 34", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
@@ -367,7 +368,15 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                         statsOpen && account.profile != null -> DesktopStats(account, visible,
                             { statsOpen = false }, { selected = it })
                         destination == Destination.Account -> AccountPanel(account, openUrl, { statsOpen = true }) { editingText = it }
-                        destination == Destination.About -> Column(Modifier.padding(36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        destination == Destination.Settings -> Column(Modifier.padding(36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                            PageHeading("Settings")
+                            PlaybackSettings(autoplay) { choice ->
+                                autoplay = choice
+                                if (autoplayStore?.save(choice) == false) {
+                                    scope.launch { snackbar.showSnackbar("Could not save this setting. It applies until you close the app.") }
+                                }
+                            }
+                            HorizontalDivider(color = Outline)
                             PageHeading("JUMPFLIX", "Parkour cinema, made for the big screen.")
                             Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Sign in under Account to see your XPOP and watched titles. Your private list and viewing progress sync when signed in.", color = Muted)
                             Text("Arrow keys move focus · Enter selects · Esc goes back · F11 toggles fullscreen", color = Ink)
@@ -456,7 +465,7 @@ private fun Home(films: List<CatalogItem>, watched: Set<String>, progress: List<
         if (continuing.isNotEmpty()) item { FilmRow("Continue watching", continuing, watched, select, progress = progress) }
         item { FilmRow("New", fresh, watched, select) }
         item { FilmRow("Explore", explore, watched, select, shuffle) { shuffle++ } }
-        if (films.isEmpty()) item { Column(Modifier.padding(30.dp)) { PageHeading("No films available", "Check About for catalog status.") } }
+        if (films.isEmpty()) item { Column(Modifier.padding(30.dp)) { PageHeading("No films available", "Check Settings for catalog status.") } }
     }
 }
 

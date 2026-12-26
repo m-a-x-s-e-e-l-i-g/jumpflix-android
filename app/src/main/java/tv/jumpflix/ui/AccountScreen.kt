@@ -28,7 +28,7 @@ import tv.jumpflix.AccountState
 import tv.jumpflix.xpop.XpopState
 
 @Composable
-internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0, about: () -> Unit = {}) {
+internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     var showStats by rememberSaveable(state.profile?.id, navigationVersion) { mutableStateOf(false) }
@@ -94,7 +94,6 @@ internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, St
                 item { Text(message, color = MaterialTheme.colorScheme.error) }
                 if (profile == null) item { AccountButton("Retry saved session", tv, !state.loading, retry) }
             }
-            item { AccountButton("About JUMPFLIX", tv, true, about) }
         }
     }
 }

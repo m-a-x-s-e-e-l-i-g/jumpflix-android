@@ -32,8 +32,6 @@ fun completedEpisodes(id: String, progress: List<Progress>, watched: Set<String>
     return progress.asSequence().filter { it.itemId == id && it.finished }.mapTo(completed) { resumeKey(it.key) }
 }
 
-const val AUTOPLAY_SECONDS = 8
-
 /** Follow the episode that actually ended, independent of the viewer's watch history. */
 fun CatalogItem.nextEpisode(currentKey: String): EpisodeChoice? {
     if (type != "series" || paid || !available) return null

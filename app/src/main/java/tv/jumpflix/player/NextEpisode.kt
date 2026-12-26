@@ -8,11 +8,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import tv.jumpflix.data.AUTOPLAY_SECONDS
 import tv.jumpflix.data.EpisodeChoice
 
 /** Dismissal by Back, Cancel or activity backgrounding stops the timer. */
-internal fun ComponentActivity.nextEpisodeDialog(choice: EpisodeChoice, seconds: Int = AUTOPLAY_SECONDS,
+internal fun ComponentActivity.nextEpisodeDialog(choice: EpisodeChoice, seconds: Int,
     play: () -> Unit): AlertDialog {
     val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
         .setTitle(choice.label)

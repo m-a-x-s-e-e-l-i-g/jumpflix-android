@@ -62,7 +62,7 @@ internal class DesktopCallback : AutoCloseable {
 internal class DesktopAccount(private val origin: String, publicKey: String, cache: File = cacheDirectory(),
     site: String = "https://www.jumpflix.tv") {
     val credits = VideoCreditsRepository(File(cache, "video-credits"), site, origin, publicKey,
-        userAgent = "Jumpflix-Desktop/0.1.0-alpha33")
+        userAgent = "Jumpflix-Desktop/0.1.0-alpha34")
     private val stats = UserStatsApi(origin, publicKey)
     val reviews = ReviewRepository(origin, publicKey)
     val people = PersonRepository(File(cache, "people"), origin, publicKey)

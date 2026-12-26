@@ -2,6 +2,10 @@
 package tv.jumpflix
 
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
+import tv.jumpflix.data.Autoplay
+import tv.jumpflix.player.AutoplayPreferences
+import org.junit.Assert.assertEquals
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.os.SystemClock
@@ -54,10 +58,17 @@ class TvRemoteNavigationTest {
         key(KeyEvent.KEYCODE_DPAD_DOWN)
         val poster = isFocused() and hasClickAction() and hasAnyAncestor(hasTestTag("film-row-New"))
         val first = app.onNode(poster).fetchSemanticsNode().id
-        key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertNotEquals(first, app.onNode(poster).fetchSemanticsNode().id)
+        repeat(8) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        val selected = app.onNode(poster).fetchSemanticsNode()
+        assertNotEquals(first, selected.id)
+        val title = selected.config[SemanticsProperties.ContentDescription].first()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         app.onNodeWithTag("title-details").assertExists()
+        key(KeyEvent.KEYCODE_BACK)
+        app.onNode(poster and hasContentDescription(title)).assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        app.onNode(poster and hasContentDescription(title)).assertDoesNotExist()
+        app.onNode(poster).assertIsDisplayed()
     }
 
     @Test fun tvHomeHasOnlyOnePopcornCharacter() {
@@ -65,15 +76,43 @@ class TvRemoteNavigationTest {
         app.onAllNodesWithContentDescription("JUMPFLIX popcorn character").assertCountEquals(1)
     }
 
-    @Test fun remoteReachesAboutAndReturnsHomeWithOneMenuMascot() {
+    @Test fun remoteReachesSettingsAndReturnsHomeWithOneMenuMascot() {
         home()
         repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN) }
-        app.onNode(hasContentDescription("About") and hasClickAction()).assertIsFocused()
+        app.onNode(hasContentDescription("Settings") and hasClickAction()).assertIsFocused()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         app.onNodeWithText("Parkour cinema,\nwherever you watch.").assertExists()
         app.onAllNodesWithContentDescription("JUMPFLIX popcorn character").assertCountEquals(1)
         key(KeyEvent.KEYCODE_BACK)
         app.onNode(hasContentDescription("Home") and hasClickAction()).assertIsFocused()
+    }
+
+    @Test fun remoteChangesAutoplayAndTheChoiceSurvivesReopeningSettings() {
+        home()
+        val preferences = AutoplayPreferences(app.activity)
+        val original = preferences.autoplay
+        try {
+            preferences.autoplay = Autoplay.Default
+            repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN) }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            app.onNodeWithText("8s").assertIsSelected()
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            app.onNodeWithText("Off").assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            app.onNodeWithText("Off").assertIsSelected()
+            assertEquals(Autoplay.Off, AutoplayPreferences(app.activity).autoplay)
+            key(KeyEvent.KEYCODE_BACK)
+            repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN) }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            app.onNodeWithText("Off").assertIsSelected()
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            app.onNodeWithText("5s").assertIsSelected()
+            assertEquals(Autoplay.Short, AutoplayPreferences(app.activity).autoplay)
+        } finally {
+            preferences.autoplay = original
+        }
     }
 
     @Test fun keyboardArrowsAndEnterCanOpenSearch() {

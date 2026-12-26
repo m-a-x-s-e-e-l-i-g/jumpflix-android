@@ -72,13 +72,14 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import kotlin.random.Random
+import tv.jumpflix.player.AutoplayPreferences
 import tv.jumpflix.player.PlaybackActivity
 import tv.jumpflix.xpop.*
 import tv.jumpflix.ui.nuvio.LightweightCard
 
 private enum class Destination(val title: String, val icon: ImageVector) {
     Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search),
-    Library("My list", Icons.Outlined.Bookmarks), Account("Account", Icons.Outlined.PersonOutline), About("About", Icons.Outlined.Info),
+    Library("My list", Icons.Outlined.Bookmarks), Account("Account", Icons.Outlined.PersonOutline), Settings("Settings", Icons.Outlined.Settings),
 }
 
 private val BrowseTrailSaver = listSaver<BrowseTrail, String>(save = { it.routes }, restore = { BrowseTrail(it) })
@@ -93,7 +94,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
     val watchedFilms = remember(watched) { watchedTitleIds(watched.orEmpty()) }
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     var trail by rememberSaveable(stateSaver = BrowseTrailSaver) { mutableStateOf(BrowseTrail()) }
-    val profileStates = rememberSaveableStateHolder()
+    val screenStates = rememberSaveableStateHolder()
     val people = remember(state.catalog?.visibleItems) { buildPeopleIndex(state.catalog?.visibleItems.orEmpty()) }
     var accountNavigationVersion by rememberSaveable { mutableIntStateOf(0) }
     val queryState = rememberSaveable { mutableStateOf("") }
@@ -173,7 +174,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
             } else if (phoneRail) {
                 NavigationRail(Modifier.fillMaxHeight().width(80.dp), containerColor = Background, windowInsets = WindowInsets(0, 0, 0, 0)) {
                     Spacer(Modifier.height(16.dp))
-                    Destination.entries.filter { it != Destination.About }.forEach { entry ->
+                    Destination.entries.forEach { entry ->
                         NavigationRailItem(selected = destination == entry, onClick = { navigate(entry) },
                             icon = { Icon(entry.icon, null) }, label = { Text(entry.title) },
                             colors = NavigationRailItemDefaults.colors(indicatorColor = SurfaceRaised, selectedIconColor = Accent, selectedTextColor = Ink, unselectedIconColor = Muted, unselectedTextColor = Muted))
@@ -189,7 +190,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                     val personKey = trail.person
                     if (personKey != null) {
                         val person = currentPerson
-                        if (person != null) profileStates.SaveableStateProvider(person.key) {
+                        if (person != null) screenStates.SaveableStateProvider("person:${person.key}") {
                             PersonProfileScreen(person, state.catalog?.visibleItems.orEmpty(), television, state.cached, ::selectFilm, watchedFilms)
                         }
                         else Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -203,22 +204,24 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                             PlaybackActivity.open(context, selected.id, key, title, source)
                         }
                     } else when (destination) {
-                        Destination.Home -> Home(state, television, ::selectFilm, model::refresh, when {
-                            account.profile != null -> watched
-                            account.loading || account.error != null -> null
-                            else -> emptySet()
-                        }, account.loading || xpop.loading)
+                        Destination.Home -> screenStates.SaveableStateProvider("home") {
+                            Home(state, television, ::selectFilm, model::refresh, when {
+                                account.profile != null -> watched
+                                account.loading || account.error != null -> null
+                                else -> emptySet()
+                            }, account.loading || xpop.loading)
+                        }
                         Destination.Search -> Search(state, people, queryState, peopleModeState, television, ::selectFilm, ::openProfile, model::refreshMusic, watchedFilms)
                         Destination.Library -> Library(state, television, watchedFilms, account.profile != null, ::selectFilm)
-                        Destination.Account -> AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount, model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop, navigationVersion = accountNavigationVersion) { destination = Destination.About }
-                        Destination.About -> About(state, television, model::refresh)
+                        Destination.Account -> AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount, model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop, navigationVersion = accountNavigationVersion)
+                        Destination.Settings -> Settings(state, television, model::refresh)
                     }
                     xpop.reward?.takeIf { xpop.ownerId == account.profile?.id }?.let { XpopNotice(it, Modifier.align(Alignment.TopCenter).padding(16.dp)) }
                 }
                 if (!television && !phoneRail) {
                     HorizontalDivider(color = Outline.copy(alpha = .5f))
                     NavigationBar(containerColor = Background, tonalElevation = 0.dp) {
-                        Destination.entries.filter { it != Destination.About }.forEach { entry ->
+                        Destination.entries.forEach { entry ->
                             NavigationBarItem(
                                 selected = destination == entry, onClick = { navigate(entry) },
                                 icon = { Icon(entry.icon, contentDescription = null) }, label = { Text(entry.title) },
@@ -249,6 +252,8 @@ internal fun PhoneMasthead(summary: XpopSummary?, account: () -> Unit) {
     }
 }
 
+private data class Shelf(val key: String, val title: String, val films: List<CatalogItem>)
+
 @Composable
 internal fun Home(state: CatalogState, tv: Boolean, select: (CatalogItem) -> Unit, refresh: () -> Unit,
     watched: Set<String>? = emptySet(), watchedPending: Boolean = watched == null) {
@@ -276,19 +281,47 @@ internal fun Home(state: CatalogState, tv: Boolean, select: (CatalogItem) -> Uni
         EmptyState(if (state.loading) "Loading the archive…" else "The archive is taking a break", state.error ?: "Finding films and the people behind them.", if (state.loading) null else refresh)
         return
     }
-    LazyColumn(Modifier.fillMaxSize().testTag("home-feed"), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        if (featured.isNotEmpty() || (watched == null && watchedPending)) item(key = "hero") {
+    val hero = featured.isNotEmpty() || (watched == null && watchedPending)
+    val shelves = listOf(
+        Shelf("continue", "Continue watching", continuing),
+        Shelf("recent", "New", recent),
+        Shelf("all", "Explore", archive),
+        Shelf("docs", "Stories behind the movement", docs),
+        Shelf("series", "One more episode", series),
+        Shelf("classics", "Where it all began", classics),
+    ).filter { it.films.isNotEmpty() }
+    val feed = rememberLazyListState()
+    // Only restore on re-entry. Opening a poster must not move focus as Home leaves composition.
+    var lastShelf by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFilm by rememberSaveable { mutableStateOf<String?>(null) }
+    var restoreShelf by remember { mutableStateOf(lastShelf) }
+    val restoreFilm = remember { lastFilm }
+    LaunchedEffect(Unit) {
+        lastShelf = null
+        lastFilm = null
+        val index = shelves.indexOfFirst { it.key == restoreShelf && it.films.any { film -> film.id == restoreFilm } }
+        if (index < 0) restoreShelf = null
+        else if (feed.layoutInfo.visibleItemsInfo.none { it.key == restoreShelf }) {
+            feed.scrollToItem(index + if (hero) 1 else 0)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("home-feed"), state = feed, contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        if (hero) item(key = "hero") {
             if (featured.isNotEmpty()) key(day, watched) { Hero(featured, tv, select) }
             else Box(Modifier.fillMaxWidth().height(if (tv) 310.dp else if (LocalConfiguration.current.screenHeightDp < 500) 280.dp else 350.dp)) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), color = Accent, strokeWidth = 2.dp)
             }
         }
-        if (continuing.isNotEmpty()) item(key = "continue") { FilmRow("Continue watching", continuing, tv, state.progress, watchedFilms, select) }
-        item(key = "recent") { FilmRow("New", recent, tv, state.progress, watchedFilms, select) }
-        item(key = "all") { FilmRow("Explore", archive, tv, state.progress, watchedFilms, select) { archiveSeed++ } }
-        if (docs.isNotEmpty()) item(key = "docs") { FilmRow("Stories behind the movement", docs, tv, state.progress, watchedFilms, select) }
-        if (series.isNotEmpty()) item(key = "series") { FilmRow("One more episode", series, tv, state.progress, watchedFilms, select) }
-        if (classics.isNotEmpty()) item(key = "classics") { FilmRow("Where it all began", classics, tv, state.progress, watchedFilms, select) }
+        items(shelves, key = { it.key }) { shelf ->
+            FilmRow(shelf.title, shelf.films, tv, state.progress, watchedFilms, select = { film ->
+                if (tv) {
+                    lastShelf = shelf.key
+                    lastFilm = film.id
+                }
+                select(film)
+            }, restoreId = restoreFilm.takeIf { shelf.key == restoreShelf }, onRestored = { restoreShelf = null },
+                randomize = if (shelf.key == "all") ({ archiveSeed++ }) else null)
+        }
     }
 }
 
@@ -323,8 +356,14 @@ private fun Hero(items: List<CatalogItem>, tv: Boolean, select: (CatalogItem) ->
 
 @Composable
 private fun FilmRow(title: String, films: List<CatalogItem>, tv: Boolean, progress: List<Progress>, watched: Set<String>, select: (CatalogItem) -> Unit,
-    randomize: (() -> Unit)? = null) {
+    restoreId: String?, onRestored: () -> Unit, randomize: (() -> Unit)?) {
     val row = rememberLazyListState()
+    LaunchedEffect(restoreId) {
+        if (restoreId != null && row.layoutInfo.visibleItemsInfo.none { it.key == restoreId }) {
+            val index = films.indexOfFirst { it.id == restoreId }
+            if (index >= 0) row.scrollToItem(index) else onRestored()
+        }
+    }
     var shuffleCount by remember { mutableIntStateOf(0) }
     // Reset after the new order composes, so lazy-list key anchoring cannot undo it.
     LaunchedEffect(shuffleCount) { if (shuffleCount > 0) row.scrollToItem(0) }
@@ -339,7 +378,16 @@ private fun FilmRow(title: String, films: List<CatalogItem>, tv: Boolean, progre
         }
         LazyRow(state = row, modifier = Modifier.testTag("film-row-$title"), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(films, key = { it.id }) { item ->
-                FilmCard(item, tv, Modifier.width(if (tv) 136.dp else 128.dp), progress.firstOrNull { it.itemId == item.id }, item.id in watched) { select(item) }
+                val width = Modifier.width(if (tv) 136.dp else 128.dp)
+                val modifier = if (item.id == restoreId) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(focus) {
+                        focus.requestFocus()
+                        onRestored()
+                    }
+                    width.focusRequester(focus)
+                } else width
+                FilmCard(item, tv, modifier, progress.firstOrNull { it.itemId == item.id }, item.id in watched) { select(item) }
             }
         }
     }
@@ -568,9 +616,14 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
 }
 
 @Composable
-private fun About(state: CatalogState, tv: Boolean, refresh: () -> Unit) {
+private fun Settings(state: CatalogState, tv: Boolean, refresh: () -> Unit) {
     val context = LocalContext.current
+    val preferences = remember(context) { AutoplayPreferences(context) }
+    var autoplay by remember(preferences) { mutableStateOf(preferences.autoplay) }
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        item { PageHeading("Settings") }
+        item { PlaybackSettings(autoplay) { choice -> preferences.autoplay = choice; autoplay = choice } }
+        item { HorizontalDivider(color = Surface) }
         item { Brand(showMascot = !tv) }
         item { Text("Parkour cinema,\nwherever you watch.", color = Ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineLarge) }
         item { Text("Films, documentaries, and movement stories from the global parkour community. Creators keep their credit, their views, and control of their work.", color = Muted, style = MaterialTheme.typography.bodyLarge) }

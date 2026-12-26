@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import kotlin.random.Random
@@ -52,6 +53,36 @@ class HomeUiTest {
 
     @Test fun phoneHomeOrdersRowsAndRandomizesTheArchiveWithoutTheCacheBanner() = checkHome(false)
     @Test fun remoteHomeCanRandomizeAndRestoreTheArchiveRow() = checkHome(true)
+
+    @Test fun shuffledExploreKeepsItsOrderAndFocusedFilmWhenReturningFromDetails() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val catalog = Catalog.parse(context.assets.open("catalog-seed.json").bufferedReader().use { it.readText() })
+        val films = catalog.visibleItems.take(36)
+        val state = CatalogState(catalog = catalog.copy(items = films), loading = false)
+        var selected by mutableStateOf<CatalogItem?>(null)
+        app.setContent {
+            val screens = rememberSaveableStateHolder()
+            JumpflixTheme {
+                if (selected == null) screens.SaveableStateProvider("home") {
+                    Home(state, true, { selected = it }, {})
+                }
+            }
+        }
+        app.onNodeWithTag("home-feed").performScrollToIndex(2)
+        val shuffle = app.onNodeWithContentDescription("Randomize archive")
+        shuffle.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        shuffle.performKeyInput { pressKey(Key.DirectionCenter) }
+        val ordered = films.shuffled(Random(LocalDate.now().toEpochDay().toInt() + 1))
+        val row = "film-row-Explore"
+        fun poster(index: Int) = app.onNode(hasContentDescription(ordered[index].title) and hasAnyAncestor(hasTestTag(row)))
+        app.onNodeWithTag(row).performScrollToIndex(10)
+        poster(10).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        poster(10).performKeyInput { pressKey(Key.DirectionCenter) }
+        app.onNodeWithTag("home-feed").assertDoesNotExist()
+        app.runOnIdle { selected = null }
+        poster(10).assertIsDisplayed().assertIsFocused()
+        poster(11).assertIsDisplayed()
+    }
 
     private fun checkContinueWatching(tv: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

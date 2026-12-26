@@ -55,6 +55,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import tv.jumpflix.R
 import tv.jumpflix.BuildConfig
+import tv.jumpflix.data.Autoplay
 import tv.jumpflix.data.LibraryStore
 import tv.jumpflix.data.CatalogRepository
 import tv.jumpflix.data.nextEpisode
@@ -428,7 +429,8 @@ class PlaybackActivity : ComponentActivity() {
         if (endHandled || isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         endHandled = true
         recordProgress(true)
-        if (creditsView.dialogOpen || !hasWindowFocus()) return
+        val autoplay = AutoplayPreferences(this).autoplay
+        if (autoplay == Autoplay.Off || creditsView.dialogOpen || !hasWindowFocus()) return
         nextRequest = lifecycleScope.launch {
             // Recheck availability before advancing. Never open an external provider automatically.
             val series = try { CatalogRepository(applicationContext).series(slug) }
@@ -437,7 +439,7 @@ class PlaybackActivity : ComponentActivity() {
             val next = series.nextEpisode(playbackKey) ?: return@launch
             if (!hasWindowFocus() || isFinishing || creditsView.dialogOpen ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
-            countdown = nextEpisodeDialog(next) {
+            countdown = nextEpisodeDialog(next, autoplay.seconds) {
                 val key = "$itemId:season:${next.season.number}:ep:${next.episode.id}"
                 open(this@PlaybackActivity, itemId, key, next.episode.title, requireNotNull(next.episode.playback),
                     next.startSeconds, slug)

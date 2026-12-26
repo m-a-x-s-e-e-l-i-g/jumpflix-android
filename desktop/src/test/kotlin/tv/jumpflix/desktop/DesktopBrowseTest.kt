@@ -25,6 +25,55 @@ class DesktopBrowseTest {
     private fun title() = fixture().visibleItems.first { !it.paid && it.type == "movie" && it.playback?.kind == "youtube" }
         .copy(id = "movie:314", title = "Fixture movie", description = "Fixture", creators = listOf("André West"), starring = emptyList())
 
+    private fun twoEpisodes(): CatalogItem {
+        val source = title().playback
+        return title().copy(id = "series:27", type = "series", playback = null,
+            seasons = listOf(Season(1, "Season 1", listOf(Episode("first", "First", 1, source),
+                Episode("second", "Second", 2, source)))))
+    }
+
+    @Test fun `a saved five second delay controls the actual countdown`() {
+        assertTrue(DesktopAutoplay(cache.root).save(Autoplay.Short))
+        val show = twoEpisodes()
+        lateinit var clock: PlaybackTimeline
+        ui.setContent { DesktopBrowse(Catalog(listOf(show), "fixture"), false, null, {}, { show }, false, {}, {},
+            player = { clock = this; androidx.compose.material3.Text("Playing ${it.mediaId}") },
+            autoplayStore = androidx.compose.runtime.remember { DesktopAutoplay(cache.root) }) }
+        ui.onNodeWithText("Search").performClick()
+        ui.onNodeWithTag("poster-series:27").performClick()
+        ui.onNodeWithText("Play  ·  S1 E1").performClick()
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Playing in 5s", substring = true).assertExists()
+        ui.mainClock.advanceTimeBy(4000)
+        ui.onNodeWithText("Playing series:27:ep:first").assertExists()
+        ui.mainClock.advanceTimeBy(1500)
+        ui.onNodeWithText("Playing series:27:ep:second").assertExists()
+    }
+
+    @Test fun `settings survive restart and off leaves episode selection manual`() {
+        val store = DesktopAutoplay(cache.root)
+        assertEquals(Autoplay.Default, store.read())
+        assertEquals(Autoplay.Default, Autoplay.fromSeconds(-1))
+        val show = twoEpisodes()
+        lateinit var clock: PlaybackTimeline
+        ui.setContent { DesktopBrowse(Catalog(listOf(show), "fixture"), false, null, {}, { show }, false, {}, {},
+            player = { clock = this; androidx.compose.material3.Text("Playing ${it.mediaId}") }, autoplayStore = store) }
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("8s").assertIsSelected()
+        ui.onNodeWithText("15s").performClick().assertIsSelected()
+        assertEquals(Autoplay.Long, DesktopAutoplay(cache.root).read())
+        screenshot("desktop-settings")
+        ui.onNodeWithText("Off").performClick().assertIsSelected()
+        assertEquals(Autoplay.Off, DesktopAutoplay(cache.root).read())
+        ui.onNodeWithText("Search").performClick()
+        ui.onNodeWithTag("poster-series:27").performClick()
+        ui.onNodeWithText("Play  ·  S1 E1").performClick()
+        ui.runOnIdle { clock.status("ended") }
+        ui.onNodeWithText("Play now").assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(16_000)
+        ui.onNodeWithText("Playing series:27:ep:first").assertExists()
+    }
+
     @Test fun `autoplay waits for the real end supports escape and crosses seasons once`() {
         val source = title().playback
         val show = title().copy(id = "series:27", type = "series", playback = null,

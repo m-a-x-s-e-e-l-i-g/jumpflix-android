@@ -50,10 +50,12 @@ framework generation at the same time as extracting shared code.
 
 ## Android behavior
 
-TV starts with focus on the active menu entry and restores that focus when
-returning from a detail/profile or another destination. Remote regression tests
+TV starts with focus on the active menu entry. Returning from a Home poster
+restores the original shelf and film by ID when still available. Home also
+preserves the Explore shuffle and scroll positions on Android phones. Returning
+from the hero or another destination focuses the menu. Remote regression tests
 inject native D-pad and keyboard events without assigning focus through test
-semantics. The TV menu owns the popcorn character; Home/About keep the wordmark
+semantics. The TV menu owns the popcorn character; Home/Settings keep the wordmark
 without repeating the character. Phone branding is unchanged.
 
 For keyboard control in the emulator, enable hardware keyboard input in the AVD
@@ -88,7 +90,7 @@ series require an explicit whole-series watch, not just one completed episode.
 The feed starts with Continue watching (when present), New,
 then Explore. Explore's Randomize button reshuffles its titles and
 returns that row to its beginning. Saved catalogs remain usable without an offline
-banner on Home; catalog refresh/status stays available in About.
+banner on Home; catalog refresh/status stays available in Settings.
 
 Unavailable titles stay out of Home, Search, My list, and people filmographies.
 Episodes without a playback source and empty seasons are hidden, preserving the
@@ -220,14 +222,19 @@ may contribute no time. Ratings and reviews link only to available catalog title
 The desktop UI tests use a mock account. Run `node scripts/test-player-bridge.mjs`
 for offline provider checks.
 
-## Episode autoplay and fullscreen in Alpha 33
+## Episode autoplay and fullscreen in Alpha 34
+
+Settings offers Off, 5s, 8s (the default) and 15s on each device. Android
+uses private playback preferences. Desktop writes only the seconds to
+`~/.jumpflix/autoplay-seconds`. Off disables the end-of-episode lookup and
+countdown. Completion tracking and manual episode selection stay active.
 
 The shared next-episode picker follows the current playback key in catalog order
 across seasons. It skips missing sources, stops at external handoffs and never
 wraps to episode one. Autoplay starts the next episode at zero. The manual
 resume shortcut still uses the most recent unfinished position.
 
-Only a player end signal starts the eight-second countdown. The 85% watched
+Only a player end signal starts the countdown. The 85% watched
 threshold does not start it. Android rechecks series availability through the
 catalog API at the end of playback. A failed request leaves the player open.
 Desktop uses the loaded series. Backgrounding Android, leaving the desktop
