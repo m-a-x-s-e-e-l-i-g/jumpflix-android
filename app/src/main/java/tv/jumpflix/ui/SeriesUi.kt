@@ -27,6 +27,13 @@ import androidx.compose.ui.unit.dp
 import tv.jumpflix.data.*
 
 @Composable
+internal fun SeriesPlayAction(choice: EpisodeChoice, tv: Boolean, play: (Episode, Int, Long) -> Unit) {
+    AppAction(choice.label, tv, primary = true, icon = Icons.Outlined.PlayArrow) {
+        play(choice.episode, choice.season.number, choice.startSeconds)
+    }
+}
+
+@Composable
 internal fun SeasonSelector(seasons: List<Season>, selected: Season?, tv: Boolean, modifier: Modifier = Modifier,
     select: (Int) -> Unit) {
     Column(modifier.fillMaxWidth().background(Background).then(if (tv && seasons.size <= 1) Modifier.focusable() else Modifier)

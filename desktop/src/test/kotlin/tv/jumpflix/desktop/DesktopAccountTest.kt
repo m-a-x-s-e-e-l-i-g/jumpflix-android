@@ -19,6 +19,36 @@ internal fun MockWebServer.loginResponses() {
 }
 
 class DesktopAccountTest {
+    @Test fun `manual completion preserves progress on failure and clears unsent positions on success`() = runBlocking {
+        MockWebServer().use { server ->
+            server.loginResponses()
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            account.signIn("a@example.test", "password")
+            val media = "movie:555:yt:abcdefghijk"
+            account.record(media, "Test", 45000, 180000)
+            server.enqueue(MockResponse().setResponseCode(503))
+            account.markWatched(media)
+            assertNotNull(account.error)
+            assertFalse(account.seen(media))
+            assertEquals(45L, account.resume(media))
+            server.enqueue(MockResponse().setBody("[]"))
+            server.enqueue(MockResponse().setBody("[]"))
+            server.enqueue(MockResponse().setResponseCode(204))
+            account.markWatched(media)
+            assertNull(account.error)
+            assertTrue(account.seen("movie:555"))
+            assertEquals(0L, account.resume(media))
+            assertEquals(30L, account.summary?.total)
+            account.markWatched(media)
+            account.flush()
+            assertEquals(9, server.requestCount)
+            repeat(8) { server.takeRequest() }
+            val body = JSONObject(server.takeRequest().body.readUtf8())
+            assertEquals(media, body.getString("media_id"))
+            assertTrue(body.getBoolean("is_watched"))
+        }
+    }
+
     @Test fun `position retries after failure and completed playback no longer resumes`() = runBlocking {
         MockWebServer().use { server ->
             server.loginResponses()

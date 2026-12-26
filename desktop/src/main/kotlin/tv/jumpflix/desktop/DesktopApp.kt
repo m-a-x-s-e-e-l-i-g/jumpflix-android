@@ -170,7 +170,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 29", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 30", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
@@ -178,6 +178,9 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                         item != null -> Details(item, detailLoading, detailError, { selected = null }, { detailAttempt++ }, open,
                             account, { scope.launch {
                                 account.toggle(item.id)
+                                account.error?.let { snackbar.showSnackbar(it) }
+                            } }, { mediaId -> scope.launch {
+                                account.markWatched(mediaId)
                                 account.error?.let { snackbar.showSnackbar(it) }
                             } }, { playback = it })
                         destination == Destination.Library -> {
@@ -305,12 +308,22 @@ private fun Artwork(film: CatalogItem, modifier: Modifier, wide: Boolean = false
 
 @Composable
 private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: () -> Unit, retry: () -> Unit,
-    open: (String) -> Unit, account: DesktopAccount, toggleSaved: () -> Unit, play: (DesktopPlayback) -> Unit) {
+    open: (String) -> Unit, account: DesktopAccount, toggleSaved: () -> Unit, markWatched: (String) -> Unit,
+    play: (DesktopPlayback) -> Unit) {
     val first = remember(film.id) { FocusRequester() }
     val seasons = film.availableSeasons
-    val episode = account.progress.firstOrNull { it.itemId == film.id }?.key?.substringAfter(":ep:", "")
-    var season by remember(film.id, seasons) {
-        mutableIntStateOf(seasons.indexOfFirst { row -> row.episodes.any { it.id == episode } }.coerceAtLeast(0))
+    val choice = remember(film, loading, error, account.progress, account.completed) {
+        if (loading || error != null) null else film.seriesPlayback(account.progress, account.completed)
+    }
+    var seasonNumber by remember(film.id) { mutableStateOf<Int?>(null) }
+    val selectedSeason = seasons.firstOrNull { it.number == seasonNumber } ?: choice?.season ?: seasons.firstOrNull()
+    fun playEpisode(season: Season, episode: Episode, start: Long) {
+        val source = episode.playback ?: return
+        if (source.embeddedOnDesktop) {
+            play(DesktopPlayback(episode.title, source, if (source.native) film.url else source.url,
+                websitePlayerUrl(film.slug, season.number, episode.position, start),
+                watchKey(film.id, null, episode.id), start))
+        } else open(source.url)
     }
     LazyColumn(contentPadding = PaddingValues(30.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item {
@@ -324,12 +337,9 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                     PageHeading(film.title, film.metadata)
                     if (film.creators.isNotEmpty()) Text(film.creators.joinToString(" · "), color = Ink)
                     if (film.starring.isNotEmpty()) Text(film.starring.joinToString(" · "), color = Muted)
-                    Text(film.description, color = Muted, style = MaterialTheme.typography.bodyLarge)
-                    if (account.profile != null) {
-                        val saved = film.id in account.saved
-                        OutlinedIconButton(onClick = toggleSaved, enabled = !account.busy) {
-                            Icon(if (saved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                                if (saved) "Remove from my list" else "Save to my list", tint = if (saved) Accent else Ink)
+                    if (choice != null) {
+                        TvButton(choice.label, Icons.Outlined.PlayArrow, active = true) {
+                            playEpisode(choice.season, choice.episode, choice.startSeconds)
                         }
                     }
                     if (film.type != "series" || film.paid) {
@@ -350,20 +360,36 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                             } else open(url)
                         }
                     }
+                    if (account.profile != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val saved = film.id in account.saved
+                            OutlinedIconButton(onClick = toggleSaved, enabled = !account.busy) {
+                                Icon(if (saved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    if (saved) "Remove from my list" else "Save to my list", tint = if (saved) Accent else Ink)
+                            }
+                            if (film.type == "movie" && film.available && !film.paid) {
+                                val seen = account.seen(film.id)
+                                TvButton(if (seen) "Watched" else "Mark watched", Icons.Outlined.Check,
+                                    enabled = !seen && !account.busy) { markWatched(watchKey(film.id, film.playback)) }
+                            }
+                        }
+                    }
+                    if (film.description.isNotBlank()) Text(film.description, color = Muted, style = MaterialTheme.typography.bodyLarge)
                 }
             }
         }
         if (loading) item { CircularProgressIndicator(color = Accent) }
         if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error); TvButton("Retry episodes", Icons.Outlined.Refresh, onClick = retry) }
         if (film.type == "series" && !film.paid && !loading && error == null) {
-            if (seasons.isEmpty()) item { Text("No episodes available.", color = Muted) }
+            if (selectedSeason == null) item { Text("No episodes available.", color = Muted) }
             else {
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
-                        items(seasons.size) { index -> TvButton(seasons[index].title, active = season == index) { season = index } }
+                        items(seasons) { season ->
+                            TvButton(season.title, active = season == selectedSeason) { seasonNumber = season.number }
+                        }
                     }
                 }
-                val selectedSeason = seasons[season.coerceIn(0, seasons.lastIndex)]
                 items(selectedSeason.episodes, key = { it.id }) { episode ->
                     val mediaId = watchKey(film.id, null, episode.id)
                     val start = account.resume(mediaId)
@@ -372,12 +398,17 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                         start > 0 -> "  /  Resume"
                         else -> ""
                     }
-                    TvButton("${episode.position}. ${episode.title}$suffix", Icons.Outlined.PlayArrow, Modifier.fillMaxWidth()) {
-                        episode.playback?.let { source ->
-                            if (source.embeddedOnDesktop) {
-                                play(DesktopPlayback(episode.title, source, if (source.native) film.url else source.url,
-                                    websitePlayerUrl(film.slug, selectedSeason.number, episode.position, start), mediaId, start))
-                            } else open(source.url)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvButton("${episode.position}. ${episode.title}$suffix", Icons.Outlined.PlayArrow, Modifier.weight(1f)) {
+                            playEpisode(selectedSeason, episode, start)
+                        }
+                        if (account.profile != null) {
+                            val seen = account.seen(mediaId)
+                            OutlinedIconButton(onClick = { markWatched(mediaId) }, enabled = !seen && !account.busy) {
+                                Icon(if (seen) Icons.Outlined.CheckCircle else Icons.Outlined.Check,
+                                    if (seen) "Episode ${episode.position} watched" else "Mark episode ${episode.position} watched",
+                                    tint = if (seen) Accent else Ink)
+                            }
                         }
                     }
                 }

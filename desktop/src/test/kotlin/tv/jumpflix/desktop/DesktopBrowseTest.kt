@@ -128,6 +128,36 @@ class DesktopBrowseTest {
         }
     }
 
+    @Test fun `series resumes exact episode then advances after remote completion`() {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.loginResponses()
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            kotlinx.coroutines.runBlocking { account.signIn("a@example.test", "password") }
+            val source = PlaybackSource("vimeo", "https://vimeo.com/123456")
+            val series = fixture().visibleItems.first { it.type == "series" && !it.paid }.copy(
+                id = "series:2", title = "Series fixture", description = "", creators = emptyList(), starring = emptyList(),
+                seasons = listOf(Season(1, "Season 1", listOf(Episode("one", "First", 1, source))),
+                    Season(2, "Season 2", listOf(Episode("two", "Second", 3, source))),
+                    Season(3, "Season 3", listOf(Episode("three", "Third", 6, source)))))
+            account.record("series:2:ep:two", "Second", 45000, 180000)
+            val catalog = Catalog(listOf(series), "fixture")
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { series }, false, {}, {},
+                player = { playback -> androidx.compose.material3.Text("${playback.mediaId} ${playback.websiteUrl.query}") },
+                account = account) }
+            ui.onAllNodesWithTag("poster-series:2").onFirst().performClick()
+            ui.onNodeWithText("Resume  ·  S2 E3").performClick()
+            ui.onNodeWithText("series:2:ep:two season=2&episode=3&start=45").assertExists()
+            ui.onNodeWithText("Back").performKeyInput { pressKey(Key.Escape) }
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("[]"))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(204))
+            ui.onNodeWithContentDescription("Mark episode 3 watched").performScrollTo().performClick()
+            ui.waitUntil(10000) { account.seen("series:2:ep:two") }
+            ui.onNodeWithText("Next episode  ·  S3 E6").performScrollTo().performClick()
+            ui.onNodeWithText("series:2:ep:three season=3&episode=6").assertExists()
+            assertEquals(30L, account.summary?.total)
+        }
+    }
+
     private fun screenshot(name: String) {
         val image = ui.onRoot().captureToImage()
         val pixels = image.toPixelMap()

@@ -66,7 +66,8 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
         private set
     var progress by mutableStateOf(emptyList<Progress>())
         private set
-    private var completed = emptySet<String>()
+    var completed by mutableStateOf(emptySet<String>())
+        private set
     fun seen(key: String) = resumeKey(key) in completed
     fun resume(key: String) = progress.firstOrNull { it.key == resumeKey(key) }?.positionMs?.div(1000) ?: 0L
     var profile by mutableStateOf<AccountProfile?>(null)
@@ -160,6 +161,32 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
         finally { busy = false }
     }
 
+    private suspend fun saveWatched(current: AuthSession, item: WatchedItem) {
+        val added = withContext(Dispatchers.IO) { xpop.markWatched(current, item) }
+        if (added) summary = summary?.let { it.copy(watching = it.watching + 1) }
+    }
+
+    suspend fun markWatched(mediaId: String) {
+        val owner = profile?.id ?: return
+        if (busy || seen(mediaId)) return
+        busy = true
+        error = null
+        try {
+            writes.withLock {
+                if (seen(mediaId)) return@withLock
+                val type = if (":ep:" in mediaId) "episode" else "movie"
+                saveWatched(validSession(owner), WatchedItem(mediaId, type))
+                val key = resumeKey(mediaId)
+                pending.keys.removeAll { resumeKey(it) == key }
+                progress = progress.filterNot { it.key == key }
+                completed = completed + key
+                watched = watchedTitleIds(completed)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Could not mark as watched. Please try again." }
+        finally { busy = false }
+    }
+
     fun record(mediaId: String, title: String, position: Long, duration: Long) {
         if (profile == null || seen(mediaId) || duration <= 0 || position !in 1..duration) return
         if (position < 10_000 && position.toDouble() / duration < .85) return
@@ -177,12 +204,10 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
 
     private suspend fun sendPending(current: AuthSession) {
         for ((key, value) in pending.toMap()) {
-            withContext(Dispatchers.IO) {
-                val type = if (":ep:" in key) "episode" else "movie"
-                val item = WatchedItem.completed(key, type, value.positionMs, value.durationMs)
-                if (item != null) xpop.markWatched(current, item)
-                else xpop.savePosition(current, key, value)
-            }
+            val type = if (":ep:" in key) "episode" else "movie"
+            val item = WatchedItem.completed(key, type, value.positionMs, value.durationMs)
+            if (item != null) saveWatched(current, item)
+            else withContext(Dispatchers.IO) { xpop.savePosition(current, key, value) }
             if (pending[key] == value) pending.remove(key)
         }
     }

@@ -174,6 +174,20 @@ website.
   the matching desktop callback changes. The local player also reports time for
   direct streams and official YouTube and Vimeo embeds.
 
+## Series playback in Alpha 30
+
+- All clients use the shared series picker. It resumes the newest playable
+  unfinished episode, ignoring stale positions for completed episodes.
+  Without a resume point, it suggests the episode after the furthest watched
+  episode in catalog order. After the finale, it offers the first missed
+  episode or **Rewatch** from the beginning. Nothing starts automatically.
+- Android guests use the existing 95% end threshold for local progress.
+  Account completion still uses 85%. The main action and season selector are
+  independent so browsing an older season keeps the resume shortcut available.
+- Desktop manual completion waits for the watch-history write to succeed
+  before clearing the pending position. A failed write keeps **Resume**.
+  The local XPOP counter only advances for a newly recorded watch.
+
 ## XPOP
 
 The Account screen displays the current total and its watching, rating, review,

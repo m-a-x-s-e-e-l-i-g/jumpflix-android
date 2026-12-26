@@ -198,7 +198,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                     } else if (selected != null) {
                         Details(selected, state, television, ::browseBack, { model.toggleSaved(selected.id) },
                             interaction.takeIf { it.itemId == selected.id && it.ownerId == account.profile?.id } ?: MediaAccountState(), account.profile != null,
-                            { model.loadInteractions(selected) }, { navigate(Destination.Account) },
+                            watched.orEmpty(), { model.loadInteractions(selected) }, { navigate(Destination.Account) },
                             { model.rate(selected, it) }, { model.review(selected, it) }, { model.markWatched(selected, it) }, ::openProfile) { source, key, title ->
                             PlaybackActivity.open(context, selected.id, key, title, source)
                         }
@@ -444,7 +444,7 @@ private fun FilmGrid(items: List<CatalogItem>, tv: Boolean, watched: Set<String>
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: () -> Unit, toggleSaved: () -> Unit,
-    account: MediaAccountState, signedIn: Boolean, retry: () -> Unit, signIn: () -> Unit, rate: (Int) -> Unit, review: (String) -> Unit,
+    account: MediaAccountState, signedIn: Boolean, history: Set<String>, retry: () -> Unit, signIn: () -> Unit, rate: (Int) -> Unit, review: (String) -> Unit,
     markWatched: (Episode?) -> Unit, profile: (String) -> Unit, play: (PlaybackSource, String, String) -> Unit) {
     val context = LocalContext.current
     val focusRequester = remember(item.id) { FocusRequester() }
@@ -453,11 +453,13 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
     val episodesFocus = remember(item.id) { FocusRequester() }
     val seasons = item.availableSeasons
     var seasonNumber by rememberSaveable(item.id) { mutableStateOf<Int?>(null) }
-    val latest = state.progress.firstOrNull { it.itemId == item.id && it.inProgress }
-    val season = seasons.firstOrNull { it.number == seasonNumber }
-        ?: latest?.let { entry -> seasons.firstOrNull { row ->
-            row.episodes.any { episode -> resumeKey(entry.key) == "${item.id}:ep:${episode.id}" }
-        } } ?: seasons.firstOrNull()
+    val watchedEpisodes = remember(item.id, history, account.watched, state.progress) {
+        if (item.type != "series") emptySet() else completedEpisodes(item.id, state.progress, history + account.watched)
+    }
+    val choice = remember(item, state.progress, watchedEpisodes) {
+        item.seriesPlayback(state.progress, watchedEpisodes)
+    }
+    val season = seasons.firstOrNull { it.number == seasonNumber } ?: choice?.season ?: seasons.firstOrNull()
     var expandedEpisode by rememberSaveable(item.id, season?.number) { mutableStateOf<String?>(null) }
     val reviewsIndex = if (item.type == "series") 2 + (season?.episodes?.size?.takeIf { it > 0 } ?: 1) else 1
     val detailList = rememberLazyListState()
@@ -482,7 +484,12 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                 if (item.explicit) Text("Contains mature themes or strong language", color = Muted, style = MaterialTheme.typography.bodySmall)
                 if (item.rating != null && item.ratingCount > 0) Text("Bangerometer  ${"%.1f".format(item.rating)}  ·  ${item.ratingCount} ratings", color = Muted, style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item.playback?.takeIf { item.available }?.let { source ->
+                    if (choice != null) {
+                        SeriesPlayAction(choice, tv) { episode, number, start ->
+                            val key = "${item.id}:season:$number:ep:${episode.id}"
+                            PlaybackActivity.open(context, item.id, key, episode.title, requireNotNull(episode.playback), start)
+                        }
+                    } else item.playback?.takeIf { item.available }?.let { source ->
                         val progress = state.progress.firstOrNull { it.key == item.id }
                         val playbackAction = moviePlaybackAction(item, progress, account.watched)
                         Action(playbackAction.label, true, tv) {
@@ -492,7 +499,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                     }
                     val saved = item.id in state.saved
                     AppIconAction(if (saved) "Remove from my list" else "Save to my list", if (saved) Icons.Outlined.BookmarkAdded else Icons.Outlined.BookmarkAdd, tv, selected = saved, action = toggleSaved)
-                    if (item.type == "series") Action("Episodes", true, tv) {
+                    if (item.type == "series") Action("Episodes", choice == null, tv) {
                         scope.launch { detailList.scrollToItem(1); if (tv) { withFrameNanos { }; episodesFocus.requestFocus() } }
                     }
                     Action("Reviews", false, tv) {
@@ -520,7 +527,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
             }
             items(season?.episodes.orEmpty(), key = { "episode-${season?.number}-${it.id}" }) { episode ->
                 val key = "${item.id}:season:${season!!.number}:ep:${episode.id}"
-                val watched = watchKey(item.id, null, episode.id) in account.watched
+                val watched = watchKey(item.id, null, episode.id) in watchedEpisodes
                 val expanded = expandedEpisode == episode.id
                 EpisodeRow(episode, state.progress.firstOrNull { resumeKey(it.key) == resumeKey(key) }, watched, item.available, tv, expanded,
                     { expandedEpisode = if (expanded) null else episode.id }, { start ->

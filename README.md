@@ -34,7 +34,7 @@ Built with Kotlin, Compose Multiplatform, and Android Media3.
 The desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
 arrow-key navigation, portrait posters, search and film/episode details. Current
 desktop source opens the JUMPFLIX website player inside the app, with a local player
-as a fallback. Alpha 29 source includes desktop sign-in for the current app session,
+as a fallback. Desktop sign-in lasts for the current app session and includes
 XPOP totals, My list, Continue watching and watched badges. Daily picks skip watched films.
 Google sign-in appears when the website supports desktop callbacks.
 
@@ -102,9 +102,13 @@ Checksums and a standalone installation guide are included with the release.
 - Android uses Media3 for direct/HLS streams. Alpha 28 also plays YouTube and Vimeo
   inside the TV app using the same official embeds as phones. Choose **Provider**
   if your TV lacks WebView support or a provider restricts playback.
-- In Alpha 29, sign in with the same account on your phone, TV and desktop.
+- Sign in with the same account on your phone, TV and desktop.
   Bookmark a title to create a private **My list** on your website profile.
   Use **Continue watching** to resume films and episodes on another device.
+- In the Alpha 30 source, open a series and use **Resume** or **Next episode**
+  to play the suggested season and episode. You can still pick any available
+  episode yourself. Signed-in desktop viewers can mark films and individual
+  episodes watched using the check mark.
 - Older Android saves and guest activity remain available when signed out.
   They are never uploaded automatically to a shared TV account.
 - A saved catalog keeps browsing available when refresh fails. Streaming needs internet.

@@ -19,6 +19,17 @@ class SeriesUiTest {
     private val episode = Episode("video", "A long episode title that should wrap without pushing its actions off screen", 1,
         PlaybackSource("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
 
+    @Test fun remotePlaysTheSuggestedEpisodeAndExactResumePosition() {
+        val choice = EpisodeChoice(Season(3, "Season 3", listOf(episode)), episode, "Resume", 43)
+        var played: Triple<String, Int, Long>? = null
+        app.setContent { JumpflixTheme {
+            SeriesPlayAction(choice, true) { target, season, start -> played = Triple(target.id, season, start) }
+        } }
+        app.onNodeWithText("Resume  ·  S3 E1").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        app.runOnIdle { assertEquals(Triple("video", 3, 43L), played) }
+    }
+
     @Test fun phoneEpisodeKeepsSecondaryActionsCollapsedAndRewatchStartsAtZero() {
         var start: Long? = -1
         app.setContent { JumpflixTheme {
