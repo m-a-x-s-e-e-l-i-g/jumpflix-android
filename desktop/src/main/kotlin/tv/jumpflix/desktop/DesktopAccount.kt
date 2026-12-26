@@ -10,7 +10,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import tv.jumpflix.auth.*
-import tv.jumpflix.data.watchedTitleIds
+import tv.jumpflix.data.*
+import tv.jumpflix.xpop.WatchedItem
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tv.jumpflix.xpop.XpopApi
 import tv.jumpflix.xpop.XpopSummary
 
@@ -57,6 +60,15 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
     private val api = AuthApi(origin, publicKey)
     private val xpop = XpopApi(origin, publicKey)
     private var session: AuthSession? = null
+    private val writes = Mutex()
+    private val pending = mutableMapOf<String, Progress>()
+    var saved by mutableStateOf(emptySet<String>())
+        private set
+    var progress by mutableStateOf(emptyList<Progress>())
+        private set
+    private var completed = emptySet<String>()
+    fun seen(key: String) = resumeKey(key) in completed
+    fun resume(key: String) = progress.firstOrNull { it.key == resumeKey(key) }?.positionMs?.div(1000) ?: 0L
     var profile by mutableStateOf<AccountProfile?>(null)
         private set
     var summary by mutableStateOf<XpopSummary?>(null)
@@ -105,7 +117,14 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
 
     private suspend fun loadHistory(current: AuthSession) {
         try {
-            watched = withContext(Dispatchers.IO) { watchedTitleIds(xpop.watchedItems(current)) }
+            val history = withContext(Dispatchers.IO) { xpop.history(current) }
+            completed = history.watched.mapTo(mutableSetOf(), ::resumeKey)
+            watched = watchedTitleIds(completed)
+            progress = history.progress
+            try {
+                saved = withContext(Dispatchers.IO) { xpop.savedTitles(current) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Could not load My list. Check that the list is private." }
             summary = withContext(Dispatchers.IO) { xpop.summary(current) }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -114,17 +133,82 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
         }
     }
 
-    suspend fun refresh() {
-        var current = session ?: return
+    private suspend fun validSession(owner: String): AuthSession {
+        val current = checkNotNull(session)
+        check(current.profile.id == owner)
+        if (current.expiresAt > System.currentTimeMillis() / 1000 + 60) return current
+        val renewed = withContext(Dispatchers.IO) { api.refresh(current.refreshToken) }
+        check(renewed.profile.id == owner && session === current)
+        session = renewed
+        return renewed
+    }
+
+    suspend fun toggle(id: String) {
+        val owner = profile?.id ?: return
         if (busy) return
         busy = true
         error = null
         try {
-            if (current.expiresAt <= System.currentTimeMillis() / 1000 + 60) {
-                current = withContext(Dispatchers.IO) { api.refresh(current.refreshToken) }
-                session = current
+            writes.withLock {
+                val current = validSession(owner)
+                val add = id !in saved
+                withContext(Dispatchers.IO) { xpop.saveTitle(current, id, add) }
+                saved = if (add) saved + id else saved - id
             }
-            loadHistory(current)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Could not update your private list. Please try again." }
+        finally { busy = false }
+    }
+
+    fun record(mediaId: String, title: String, position: Long, duration: Long) {
+        if (profile == null || seen(mediaId) || duration <= 0 || position !in 1..duration) return
+        if (position < 10_000 && position.toDouble() / duration < .85) return
+        val key = resumeKey(mediaId)
+        if (pending[mediaId]?.positionMs == position || progress.firstOrNull { it.key == key }?.positionMs == position) return
+        val value = Progress(key, key.substringBefore(":ep:"), title, position, duration, System.currentTimeMillis())
+        pending[mediaId] = value
+        val remaining = progress.filterNot { it.key == key }
+        if (position.toDouble() / duration >= .85) {
+            completed = completed + key
+            watched = watchedTitleIds(completed)
+            progress = remaining
+        } else progress = listOf(value) + remaining
+    }
+
+    private suspend fun sendPending(current: AuthSession) {
+        for ((key, value) in pending.toMap()) {
+            withContext(Dispatchers.IO) {
+                val type = if (":ep:" in key) "episode" else "movie"
+                val item = WatchedItem.completed(key, type, value.positionMs, value.durationMs)
+                if (item != null) xpop.markWatched(current, item)
+                else xpop.savePosition(current, key, value)
+            }
+            if (pending[key] == value) pending.remove(key)
+        }
+    }
+
+    suspend fun flush() {
+        val owner = profile?.id ?: return
+        if (pending.isEmpty()) return
+        writes.withLock {
+            if (profile?.id != owner) return
+            try { sendPending(validSession(owner)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Viewing progress will retry during this session." }
+        }
+    }
+
+    suspend fun refresh() {
+        val owner = profile?.id ?: return
+        if (busy) return
+        busy = true
+        error = null
+        try {
+            writes.withLock {
+                val current = validSession(owner)
+                sendPending(current)
+                loadHistory(current)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -133,9 +217,14 @@ internal class DesktopAccount(private val origin: String, publicKey: String) {
     }
 
     suspend fun signOut() {
-        val old = session ?: return
-        if (busy) return
+        if (busy || session == null) return
         busy = true
+        flush()
+        val old = checkNotNull(session)
+        pending.clear()
+        progress = emptyList()
+        saved = emptySet()
+        completed = emptySet()
         session = null
         profile = null
         error = null

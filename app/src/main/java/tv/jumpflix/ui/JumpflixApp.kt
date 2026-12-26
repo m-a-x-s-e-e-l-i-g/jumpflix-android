@@ -107,6 +107,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
         trail = BrowseTrail()
         model.closeDetail()
         if (entry == Destination.Account) accountNavigationVersion++
+        if (entry == Destination.Library) model.syncLibrary()
         destination = entry
     }
     fun selectFilm(item: CatalogItem) {
@@ -208,7 +209,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                             else -> emptySet()
                         }, account.loading || xpop.loading)
                         Destination.Search -> Search(state, people, queryState, peopleModeState, television, ::selectFilm, ::openProfile, model::refreshMusic, watchedFilms)
-                        Destination.Library -> Library(state, television, watchedFilms, ::selectFilm)
+                        Destination.Library -> Library(state, television, watchedFilms, account.profile != null, ::selectFilm)
                         Destination.Account -> AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount, model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop, navigationVersion = accountNavigationVersion) { destination = Destination.About }
                         Destination.About -> About(state, television, model::refresh)
                     }
@@ -419,10 +420,14 @@ private fun Search(state: CatalogState, people: List<Person>, queryState: Mutabl
 }
 
 @Composable
-private fun Library(state: CatalogState, tv: Boolean, watched: Set<String>, select: (CatalogItem) -> Unit) {
+private fun Library(state: CatalogState, tv: Boolean, watched: Set<String>, signedIn: Boolean, select: (CatalogItem) -> Unit) {
     val films = state.catalog?.visibleItems.orEmpty().filter { it.id in state.saved }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 24.dp)) {
-        PageHeading("Your next movie night", "Your list is saved on this device.")
+        PageHeading("Your next movie night", when {
+            state.libraryError -> "Changes saved here. Sync will retry when you reopen the app."
+            signedIn -> "Your private JUMPFLIX list."
+            else -> "Your list is saved on this device."
+        })
         Spacer(Modifier.height(24.dp))
         if (films.isEmpty()) EmptyState("Make room for a good film", "Tap the bookmark on a film to save it here.")
         else FilmGrid(films, tv, watched, select)
@@ -447,8 +452,12 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
     val reviewsFocus = remember(item.id) { FocusRequester() }
     val episodesFocus = remember(item.id) { FocusRequester() }
     val seasons = item.availableSeasons
-    var seasonNumber by rememberSaveable(item.id) { mutableIntStateOf(seasons.firstOrNull()?.number ?: 1) }
-    val season = seasons.firstOrNull { it.number == seasonNumber } ?: seasons.firstOrNull()
+    var seasonNumber by rememberSaveable(item.id) { mutableStateOf<Int?>(null) }
+    val latest = state.progress.firstOrNull { it.itemId == item.id && it.inProgress }
+    val season = seasons.firstOrNull { it.number == seasonNumber }
+        ?: latest?.let { entry -> seasons.firstOrNull { row ->
+            row.episodes.any { episode -> resumeKey(entry.key) == "${item.id}:ep:${episode.id}" }
+        } } ?: seasons.firstOrNull()
     var expandedEpisode by rememberSaveable(item.id, season?.number) { mutableStateOf<String?>(null) }
     val reviewsIndex = if (item.type == "series") 2 + (season?.episodes?.size?.takeIf { it > 0 } ?: 1) else 1
     val detailList = rememberLazyListState()
@@ -513,7 +522,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                 val key = "${item.id}:season:${season!!.number}:ep:${episode.id}"
                 val watched = watchKey(item.id, null, episode.id) in account.watched
                 val expanded = expandedEpisode == episode.id
-                EpisodeRow(episode, state.progress.firstOrNull { it.key == key }, watched, item.available, tv, expanded,
+                EpisodeRow(episode, state.progress.firstOrNull { resumeKey(it.key) == resumeKey(key) }, watched, item.available, tv, expanded,
                     { expandedEpisode = if (expanded) null else episode.id }, { start ->
                         episode.playback?.let { source ->
                             if (start != null) PlaybackActivity.open(context, item.id, key, episode.title, source, start)
@@ -563,7 +572,7 @@ private fun About(state: CatalogState, tv: Boolean, refresh: () -> Unit) {
         item { Text("${state.catalog?.visibleItems?.size ?: 0} titles  ·  ${if (state.cached) "Saved catalog" else "Live catalog"}\n${if (tv) "Android TV" else "Android"}  ·  ${BuildConfig.VERSION_NAME}", color = Muted) }
         item { Action(if (state.loading) "Refreshing…" else "Refresh catalog", true, tv, onClick = refresh) }
         state.error?.let { error -> item { Text(error, color = Muted) } }
-        item { Text("Sign in to earn XPOP, rate titles, and post reviews with your existing JUMPFLIX account. Completed watches sync to the website. Saved titles and resume positions stay on this device; casting is still to come.", color = Muted) }
+        item { Text("Sign in to earn XPOP, rate titles, and post reviews with your existing JUMPFLIX account. Your private list and viewing progress sync when signed in. Guest activity stays on this device.", color = Muted) }
         item { HorizontalDivider(color = Surface) }
         item { Text("Open source & acknowledgments", color = Ink, fontWeight = FontWeight.Bold) }
         item { Text("This client is licensed under GNU GPL v3. Its TV focus card is adapted from NuvioTV by the Nuvio contributors. The interface follows Nuvio’s cinema-first browsing, with JUMPFLIX branding and catalog. Noto Sans is licensed under the SIL Open Font License. Gradle wrapper: Apache License 2.0.", color = Muted) }

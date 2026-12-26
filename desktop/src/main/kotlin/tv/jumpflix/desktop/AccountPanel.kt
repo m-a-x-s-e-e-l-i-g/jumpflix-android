@@ -78,7 +78,7 @@ internal fun AccountPanel(account: DesktopAccount, openUrl: (String) -> Unit, ed
                 }
             }
             Text("Watched films are marked in the archive and skipped in daily picks.", color = Muted)
-            Text("Desktop playback does not update your history yet.", color = Muted)
+            Text("Your private list and viewing progress sync with JUMPFLIX.", color = Muted)
             TvButton("Sign out", enabled = !account.busy) { scope.launch { account.signOut() } }
         }
         if (account.busy) LinearProgressIndicator(modifier = Modifier.width(320.dp), color = Accent)

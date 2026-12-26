@@ -58,6 +58,7 @@ import tv.jumpflix.data.CreditReference
 import tv.jumpflix.data.VideoCredits
 import tv.jumpflix.data.VideoCreditsRepository
 import tv.jumpflix.data.urlAt
+import tv.jumpflix.data.resumeKey
 import tv.jumpflix.ui.openExternal
 import tv.jumpflix.xpop.XpopRepository
 import tv.jumpflix.xpop.WatchedItem
@@ -86,6 +87,7 @@ class PlaybackActivity : ComponentActivity() {
     private var filmTitle = ""
     private var television = false
     private var initialSeconds: Long? = null
+    private var lastUpload = 0L
     private var lastSave = 0L
     private var snapshot = PlaybackSnapshot()
     private var xpopOwner: String? = null
@@ -113,9 +115,9 @@ class PlaybackActivity : ComponentActivity() {
         itemId = intent.getStringExtra("itemId").orEmpty()
         playbackKey = intent.getStringExtra("key").orEmpty()
         filmTitle = intent.getStringExtra("title").orEmpty()
-        library = LibraryStore(this)
+        xpopOwner = XpopRepository.get(this).state.value.ownerId
+        library = LibraryStore(this, xpopOwner)
         accountWatchKey = intent.getStringExtra("watchKey").orEmpty()
-        lifecycleScope.launch { xpopOwner = XpopRepository.get(this@PlaybackActivity).playbackOwner() }
         val deviceIsTv = (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         television = if (BuildConfig.DEBUG) when (intent.getStringExtra("layout")) {
             "phone" -> false
@@ -165,7 +167,7 @@ class PlaybackActivity : ComponentActivity() {
         ViewCompat.requestApplyInsets(root)
         adaptPlayerLayout()
         val requestedStart = intent.getLongExtra("startSeconds", -1).takeIf { it in 0..Int.MAX_VALUE.toLong() }?.times(1000)
-        val previous = requestedStart ?: library.progress().firstOrNull { it.key == playbackKey }?.takeIf { it.inProgress }?.positionMs ?: 0L
+        val previous = requestedStart ?: library.progress().firstOrNull { resumeKey(it.key) == resumeKey(playbackKey) }?.takeIf { it.inProgress }?.positionMs ?: 0L
         initialSeconds = (previous / 1000).takeIf { it > 0 }
         creditsReference = CreditReference.from(itemId, if (playbackKey.contains(":ep:")) playbackKey.substringAfterLast(":ep:") else null)
         loadCredits()
@@ -377,7 +379,7 @@ class PlaybackActivity : ComponentActivity() {
         player?.let { video ->
             renderPlayback(PlaybackSnapshot(video.currentPosition.coerceAtLeast(0), video.duration.coerceAtLeast(0), !video.playWhenReady || video.playbackState == Player.STATE_ENDED,
                 video.playbackParameters.speed, video.volume == 0f, video.playbackState != Player.STATE_IDLE))
-            if (save) recordProgress()
+            if (save) recordProgress(forceSave)
         }
         web?.evaluateJavascript("JSON.stringify(window.jumpflixState || {})") { encoded ->
             if (isDestroyed) return@evaluateJavascript
@@ -387,7 +389,7 @@ class PlaybackActivity : ComponentActivity() {
                 val rates = state.optJSONArray("rates")?.let { array -> (0 until array.length()).map { array.optDouble(it).toFloat() }.filter { it.isFinite() && it in .25f..4f } }.orEmpty()
                 renderPlayback(PlaybackSnapshot(milliseconds("position"), milliseconds("duration"), state.optBoolean("paused", true),
                     state.optDouble("rate", 1.0).toFloat(), state.optBoolean("muted"), state.optBoolean("ready"), rates.ifEmpty { listOf(1f) }))
-                if (save) recordProgress()
+                if (save) recordProgress(forceSave)
                 if (state.optBoolean("error")) showStatus(if (source.kind == "vimeo" && state.optString("errorName") in setOf("PrivacyError", "PasswordError"))
                     "Vimeo is not allowing this film to play here. Its owner may have restricted access. Choose Provider to check availability."
                     else "The provider cannot play this video here. Choose Provider to continue.")
@@ -407,9 +409,15 @@ class PlaybackActivity : ComponentActivity() {
         if (firstReady && television) controls.focusPlayback()
     }
 
-    private fun recordProgress() {
-        if (snapshot.position > 0 && snapshot.duration > 0) library.record(playbackKey, itemId, filmTitle, snapshot.position, snapshot.duration)
+    private fun recordProgress(forceSave: Boolean) {
+        if (snapshot.position <= 0 || snapshot.duration <= 0) return
+        library.record(playbackKey, itemId, filmTitle, snapshot.position, snapshot.duration, accountWatchKey)
         val owner = xpopOwner ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!completionQueued && (forceSave || now - lastUpload >= 30_000)) {
+            lastUpload = now
+            XpopRepository.get(this).flushPlayback(owner, library)
+        }
         if (completionQueued || accountWatchKey.isBlank()) return
         if (!accountWatchKey.startsWith("movie:") && !accountWatchKey.contains(":ep:")) return
         val completed = WatchedItem.completed(accountWatchKey, if (accountWatchKey.contains(":ep:")) "episode" else "movie", snapshot.position, snapshot.duration) ?: return

@@ -12,12 +12,56 @@ import kotlin.test.*
 
 internal fun MockWebServer.loginResponses() {
     enqueue(MockResponse().setBody("""{"access_token":"access","refresh_token":"refresh","expires_in":3600,"user":{"id":"a","email":"a@example.test"}}"""))
-    enqueue(MockResponse().setBody("""[{"media_id":"movie:9:yt:abcdefghijk"},{"media_id":"series:2:ep:one"}]"""))
+    enqueue(MockResponse().setBody("""[{"media_id":"movie:9:yt:abcdefghijk","is_watched":true},{"media_id":"series:2:ep:one","is_watched":true}]"""))
+    enqueue(MockResponse().setBody("[]"))
     enqueue(MockResponse().setBody("""{"found":true,"watched_items":2,"ratings_count":1}"""))
     enqueue(MockResponse().setBody("[]"))
 }
 
 class DesktopAccountTest {
+    @Test fun `position retries after failure and completed playback no longer resumes`() = runBlocking {
+        MockWebServer().use { server ->
+            server.loginResponses()
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            account.signIn("a@example.test", "password")
+            val media = "series:3:ep:abc"
+            account.record(media, "Episode", 32000, 80000)
+            assertEquals(32L, account.resume(media))
+            server.enqueue(MockResponse().setResponseCode(503))
+            account.flush()
+            assertNotNull(account.error)
+            server.enqueue(MockResponse().setBody("""[{"media_id":"series:3:ep:abc"}]"""))
+            account.flush()
+            assertEquals(7, server.requestCount)
+            account.record(media, "Episode", 70000, 80000)
+            assertTrue(account.seen(media))
+            assertEquals(0L, account.resume(media))
+            server.enqueue(MockResponse().setBody("[]"))
+            server.enqueue(MockResponse().setResponseCode(204))
+            account.flush()
+            account.record(media, "Episode", 15000, 80000)
+            account.flush()
+            assertEquals(9, server.requestCount)
+        }
+    }
+
+    @Test fun `successful save is reflected locally and failed delete preserves bookmark`() = runBlocking {
+        MockWebServer().use { server ->
+            server.loginResponses()
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            account.signIn("a@example.test", "password")
+            server.enqueue(MockResponse().setBody("""[{"is_public":false}]"""))
+            server.enqueue(MockResponse().setResponseCode(204))
+            account.toggle("movie:7")
+            assertEquals(setOf("movie:7"), account.saved)
+            server.enqueue(MockResponse().setResponseCode(503))
+            account.toggle("movie:7")
+            assertEquals(setOf("movie:7"), account.saved)
+            assertNotNull(account.error)
+            Unit
+        }
+    }
+
     @Test fun `desktop loads existing history and clears it even when remote logout fails`() = runBlocking {
         MockWebServer().use { server ->
             server.loginResponses()

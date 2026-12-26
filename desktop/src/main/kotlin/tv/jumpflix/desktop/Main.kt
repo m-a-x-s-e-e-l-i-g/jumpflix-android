@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import java.awt.Desktop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
@@ -32,7 +34,19 @@ internal fun browserUri(url: String): URI {
 
 fun main() = application {
     val state = rememberWindowState(width = 1280.dp, height = 800.dp)
-    Window(onCloseRequest = ::exitApplication, title = "JUMPFLIX", state = state,
+    val account = remember { DesktopAccount.configured() }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    Window(onCloseRequest = {
+        if (!closing) {
+            closing = true
+            val upload = scope.launch { account.flush() }
+            scope.launch {
+                withTimeoutOrNull(3000) { upload.join() }
+                exitApplication()
+            }
+        }
+    }, title = "JUMPFLIX", state = state,
         icon = painterResource(Res.drawable.mascot)) {
         SideEffect { window.minimumSize = java.awt.Dimension(960, 640) }
         DisposableEffect(window) {
@@ -46,9 +60,9 @@ fun main() = application {
         val repository = remember {
             CatalogClient(File(cacheDirectory(), "catalog-v1.json"),
                 { requireNotNull(Thread.currentThread().contextClassLoader.getResourceAsStream("catalog-seed.json")).bufferedReader().use { it.readText() } },
-                "https://www.jumpflix.tv", "Jumpflix-Desktop/0.1.0-alpha28")
+                "https://www.jumpflix.tv", "Jumpflix-Desktop/0.1.0-alpha29")
         }
-        DesktopApp(repository, fullscreen = state.placement == WindowPlacement.Fullscreen,
+        DesktopApp(repository, account, fullscreen = state.placement == WindowPlacement.Fullscreen,
             toggleFullscreen = {
                 state.placement = if (state.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
             }, openUrl = { url ->

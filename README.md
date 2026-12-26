@@ -34,8 +34,8 @@ Built with Kotlin, Compose Multiplatform, and Android Media3.
 The desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
 arrow-key navigation, portrait posters, search and film/episode details. Current
 desktop source opens the JUMPFLIX website player inside the app, with a local player
-as a fallback. Alpha 28 source adds desktop sign-in for the current app session,
-XPOP totals and watched badges. Watched films are excluded from daily picks.
+as a fallback. Alpha 29 source includes desktop sign-in for the current app session,
+XPOP totals, My list, Continue watching and watched badges. Daily picks skip watched films.
 Google sign-in appears when the website supports desktop callbacks.
 
 ## A look inside
@@ -102,14 +102,17 @@ Checksums and a standalone installation guide are included with the release.
 - Android uses Media3 for direct/HLS streams. Alpha 28 also plays YouTube and Vimeo
   inside the TV app using the same official embeds as phones. Choose **Provider**
   if your TV lacks WebView support or a provider restricts playback.
-- Watched activity, ratings, reviews, and XPOP use your JUMPFLIX account. Saved titles
-  and unfinished resume positions currently stay on the device.
+- In Alpha 29, sign in with the same account on your phone, TV and desktop.
+  Bookmark a title to create a private **My list** on your website profile.
+  Use **Continue watching** to resume films and episodes on another device.
+- Older Android saves and guest activity remain available when signed out.
+  They are never uploaded automatically to a shared TV account.
 - A saved catalog keeps browsing available when refresh fails. Streaming needs internet.
 - All platforms refresh from the live JUMPFLIX catalog. A bundled copy is used
   on first launch if the API is unreachable.
-- Desktop reads watched activity and XPOP. Desktop playback does not sync progress
-  or award points yet. The session ends when the desktop app closes.
-- Casting, offline video downloads, cross-device list/resume sync, and iOS are not included yet.
+- Desktop sign-in lasts until you close the app. Keep the computer online to sync.
+  Playback in an external browser or provider app cannot report back to JUMPFLIX.
+- Casting, offline video downloads and iOS are not included yet.
 
 ## Build it yourself
 

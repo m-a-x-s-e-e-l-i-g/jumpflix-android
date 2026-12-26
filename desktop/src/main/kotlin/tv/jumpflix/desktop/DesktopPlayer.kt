@@ -28,11 +28,13 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import tv.jumpflix.data.PlaybackSource
 
-internal data class DesktopPlayback(val title: String, val source: PlaybackSource, val fallbackUrl: String, val websiteUrl: URI)
+internal data class DesktopPlayback(val title: String, val source: PlaybackSource, val fallbackUrl: String, val websiteUrl: URI,
+    val mediaId: String, val startSeconds: Long = 0)
 
-internal fun websitePlayerUrl(slug: String, season: Int? = null, episode: Int? = null): URI {
+internal fun websitePlayerUrl(slug: String, season: Int? = null, episode: Int? = null, start: Long = 0): URI {
     val kind = if (season == null) "movie" else "series"
-    val query = if (season == null) null else "season=$season&episode=$episode"
+    val query = listOfNotNull(season?.let { "season=$it&episode=$episode" },
+        start.takeIf { it > 0 }?.let { "start=$it" }).joinToString("&").ifEmpty { null }
     return URI("https", "www.jumpflix.tv", "/player/$kind/$slug", query, null)
 }
 
@@ -59,17 +61,20 @@ internal suspend fun websitePlayerAvailable(url: URI) = withContext(Dispatchers.
 }
 
 @Composable
-internal fun EmbeddedVideo(playback: DesktopPlayback) {
+internal fun EmbeddedVideo(playback: DesktopPlayback, onPosition: (Long, Long) -> Unit) {
+    val report by rememberUpdatedState(onPosition)
     var ready by remember(playback) { mutableStateOf(false) }
     var error by remember(playback) { mutableStateOf<String?>(null) }
     var page by remember(playback) { mutableStateOf<PlayerPage?>(null) }
     var view by remember(playback) { mutableStateOf<WebViewComponent?>(null) }
     DisposableEffect(playback) {
-        val session = runCatching { PlayerPage(playback.source) }.getOrNull()
+        val session = runCatching { PlayerPage(playback.source, playback.startSeconds) }.getOrNull()
         page = session
         if (session == null) error = "Could not open this video."
         onDispose {
-            try { view?.dispose() }
+            val engine = view
+            view = null
+            try { engine?.dispose() }
             finally { session?.close() }
         }
     }
@@ -99,6 +104,12 @@ internal fun EmbeddedVideo(playback: DesktopPlayback) {
                         setDefaultContextMenuEnabled(false)
                         setNavigationHandler { event ->
                             session.allowsNavigation(event.url()) || allowsWebsitePlayerNavigation(event.url(), playback.websiteUrl)
+                        }
+                        addJavascriptCallback("jumpflixPosition") { payload ->
+                            val point = parsePlayerPosition(payload) ?: return@addJavascriptCallback
+                            SwingUtilities.invokeLater {
+                                if (view === this) report(point.first, point.second)
+                            }
                         }
                         addJavascriptCallback("jumpflixPlayerStatus") { payload ->
                             val status = runCatching { JSONObject(payload).getJSONArray("args").getString(0) }.getOrNull()
@@ -137,10 +148,10 @@ internal fun allowsWebsitePlayerNavigation(location: String, player: URI): Boole
 
 // An HTTP page gives the provider iframe a referrer and serves the bundled HLS script.
 // Each session binds only to loopback and accepts requests for its own unguessable path.
-internal class PlayerPage(source: PlaybackSource) : AutoCloseable {
+internal class PlayerPage(source: PlaybackSource, start: Long = 0) : AutoCloseable {
     private val embed = providerEmbed(source)
     private val path = "/${UUID.randomUUID()}/"
-    private val html = playerHtml(source, embed).toByteArray(Charsets.UTF_8)
+    private val html = playerHtml(source, embed, start.coerceAtLeast(0)).toByteArray(Charsets.UTF_8)
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val authority = "127.0.0.1:${server.address.port}"
     val url = "http://$authority$path"
@@ -180,10 +191,35 @@ internal class PlayerPage(source: PlaybackSource) : AutoCloseable {
     override fun close() = server.stop(0)
 }
 
-private fun playerHtml(source: PlaybackSource, embed: String?): String {
+// The embedded page supplies two numbers only. The native selection owns the media ID.
+internal fun parsePlayerPosition(payload: String): Pair<Long, Long>? = runCatching {
+    val args = JSONObject(payload).getJSONArray("args")
+    val time = args.getDouble(0)
+    val duration = args.getDouble(1)
+    if (!duration.isFinite() || duration !in 1.0..86400.0 || time !in 0.0..duration) return null
+    (time * 1000).toLong() to (duration * 1000).toLong()
+}.getOrNull()
+
+private fun playerHtml(source: PlaybackSource, embed: String?, start: Long): String {
     require(source.embeddedOnDesktop)
     val content = if (embed != null) {
-        """<iframe id="video" title="Video player" src="$embed" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>"""
+        val youtube = source.kind == "youtube"
+        val url = embed + if (youtube) "&enablejsapi=1&start=$start" else "#t=${start}s"
+        val frame = """<iframe id="video" title="Video player" src="$url" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>"""
+        frame + if (youtube) """
+            <script>
+            function onYouTubeIframeAPIReady() {
+                new YT.Player('video', {events: {onReady: ({target}) => {
+                    setInterval(() => report(target.getCurrentTime(), target.getDuration()), 1000);
+                }}});
+            }
+            </script><script src="https://www.youtube.com/iframe_api"></script>
+        """ else """
+            <script src="https://player.vimeo.com/api/player.js"></script>
+            <script>
+            new Vimeo.Player(document.getElementById('video')).on('timeupdate', e => report(e.seconds, e.duration));
+            </script>
+        """
     } else {
         val url = JSONObject.quote(browserUri(source.url).toASCIIString()).replace("<", "\\u003c")
         val hls = if (source.kind == "hls") """<script src="hls.js"></script>""" else ""
@@ -192,6 +228,10 @@ private fun playerHtml(source: PlaybackSource, embed: String?): String {
         $hls
         <script>
         const video = document.getElementById('video');
+        video.addEventListener('loadedmetadata', () => {
+            if ($start > 0 && $start < video.duration) video.currentTime = $start;
+        }, {once:true});
+        video.addEventListener('timeupdate', () => report(video.currentTime, video.duration));
         video.addEventListener('error', () => window.jumpflixPlayerStatus?.('error'));
         if (${source.kind == "hls"} && !video.canPlayType('application/vnd.apple.mpegurl')) {
           if (window.Hls && Hls.isSupported()) {
@@ -209,13 +249,23 @@ private fun playerHtml(source: PlaybackSource, embed: String?): String {
         """.trimIndent()
     }
     val frames = embed?.let { "https://${URI(it).host}" } ?: "'none'"
+    val sdk = if (embed == null) "" else frames
     return """
         <!doctype html><html lang="en"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src $frames; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; worker-src blob:; media-src https: blob:; connect-src https:;">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src $frames; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline' $sdk; worker-src blob:; media-src https: blob:; connect-src https:;">
         <style>html,body,#video{margin:0;width:100%;height:100%;border:0;background:#000;display:block}</style>
         </head><body>
-        <script>window.jumpflixPlayerStatus?.('ready');</script>
+        <script>
+        let last = -1;
+        function report(seconds, duration) {
+            if (duration > 0 && Math.floor(seconds) !== last) {
+                last = Math.floor(seconds);
+                window.jumpflixPosition?.(seconds, duration);
+            }
+        }
+        window.jumpflixPlayerStatus?.('ready');
+        </script>
         $content
         </body></html>
     """.trimIndent()

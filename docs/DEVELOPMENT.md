@@ -24,7 +24,8 @@ Windows, Linux and macOS share a desktop JVM target. iOS and tvOS are out of sco
   provider embeds and bundled hls.js over loopback, then closes the server on Back.
   Paid titles and external sources use browser handoff. Desktop sign-in reads
   watched titles and XPOP. The session is kept in memory until exit or sign-out.
-  Desktop playback does not write watch history or resume positions.
+  The player sends time and duration only. The desktop app owns identity,
+  media selection, resume state and authenticated history writes.
   The Google option requires a successful HEAD request to the website's
   `/auth/desktop` endpoint. The browser sends the one-time code to the local
   callback, which closes on return, cancellation or timeout. The PKCE verifier
@@ -98,7 +99,7 @@ can return when the catalog marks them available again. Paid titles remain visib
 
 - Home, discovery rows, title/creator/athlete/song/artist search, and film/series details.
 - 2:3 portrait posters throughout home rows, search, and My list on phone and TV.
-- Device-local saved titles and resume progress, including separate episode keys.
+- Account bookmarks and resume progress, including separate episode keys.
 - An icon bookmark adds/removes titles from My list. Unwatched partial plays show
   **Resume**; completed account watches show **Rewatch** and start from the beginning,
   even when an old device-local resume position exists.
@@ -127,7 +128,7 @@ can return when the catalog marks them available again. Paid titles remain visib
 - A dated real catalog snapshot for browsing when refresh is unavailable.
 - No private API tokens, service-role keys, or user sessions are bundled.
 
-Full cross-device resume/list sync, maps, casting, notifications,
+Maps, casting, notifications,
 offline video downloads, and iOS/tvOS builds are outside this first alpha.
 
 ## Accounts
@@ -153,7 +154,25 @@ This entry was added to the existing project's auth redirect allowlist on
 2026-11-01; the website URL and Google provider configuration were preserved.
 For another Supabase deployment, add that exact URI to Auth → URL Configuration.
 Completed watches, ratings, reviews, and XPOP use the same account data as the
-website. Saved titles and in-progress resume positions remain device-local.
+website.
+
+## Account library in Alpha 29
+
+- Signed-in bookmarks use a private profile list with an ID derived from the user
+  ID. No list is created until the first save. Existing lists with the same name
+  are left alone. If the owner makes this list public, set it back to private on
+  the website to resume app updates.
+- Android keeps guest and pre-29 library records in the original preferences.
+  Each account has a separate cache and offline queue. Failed changes retry on
+  the next foreground refresh. The app does not import another viewer's activity.
+- Android and desktop read active watch history, map movie provider IDs and
+  episode keys, and update unfinished positions after ten seconds. Updates
+  require an older timestamp and an unfinished row. Inserts ignore conflicts.
+  Completion still uses the existing 85% threshold.
+- Desktop retries pending progress during the session, including on player exit.
+  Unsynced positions can be lost when closing offline. The website player needs
+  the matching desktop callback changes. The local player also reports time for
+  direct streams and official YouTube and Vimeo embeds.
 
 ## XPOP
 
@@ -222,7 +241,7 @@ Stats read the website's existing account RPCs and owner-scoped tables. Failed
 refreshes keep the last loaded account snapshot and display an error; changing
 accounts clears it. No backend deployment or schema changes are required.
 Saved playback time is the sum of stored account positions, which may omit time
-for manually marked watches. In-progress resume positions remain device-local.
+for manually marked watches.
 
 ## Creator and athlete profiles
 

@@ -42,6 +42,19 @@ class DesktopTest {
         }
     }
 
+    @Test fun `player reports bounded timestamps and starts at a saved position`() {
+        assertEquals(12500L to 96000L, parsePlayerPosition("""{"args":[12.5,96]}"""))
+        assertNull(parsePlayerPosition("""{"args":[91,90]}"""))
+        assertNull(parsePlayerPosition("""{"args":[0,0]}"""))
+        assertNull(parsePlayerPosition("invalid"))
+        assertEquals("season=2&episode=5&start=21", websitePlayerUrl("series", 2, 5, 21).query)
+        PlayerPage(PlaybackSource("youtube", "https://www.youtube.com/watch?v=abcdefghijk"), 21).use { page ->
+            val html = URI(page.url).toURL().readText()
+            assertContains(html, "start=21")
+            assertContains(html, "window.jumpflixPosition")
+        }
+    }
+
     @Test fun `website player routes are scoped to the selected title and provider embeds`() {
         val url = websitePlayerUrl("imagine-theta")
         assertEquals("https://www.jumpflix.tv/player/movie/imagine-theta", url.toASCIIString())

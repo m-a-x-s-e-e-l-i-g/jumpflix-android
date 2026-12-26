@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import tv.jumpflix.auth.AccountRepository
+import tv.jumpflix.data.LibraryStore
 
 class XpopRepository private constructor(context: Context) {
     private val accounts = AccountRepository.get(context)
@@ -29,7 +30,21 @@ class XpopRepository private constructor(context: Context) {
         val config = JSONObject(context.assets.open("auth-config.json").bufferedReader().use { it.readText() })
         api = XpopApi(config.getString("url"), config.getString("publishableKey"))
     }
-    suspend fun playbackOwner(): String? = accounts.signedInUserId()
+    suspend fun syncLibrary(owner: String, library: LibraryStore, pull: Boolean = true) = operations.withLock {
+        if (mutable.value.ownerId != owner) return@withLock
+        accounts.authenticated(owner) {
+            library.flush(api, it)
+            if (pull) library.pull(api, it)
+        }
+    }
+
+    fun flushPlayback(owner: String, library: LibraryStore) {
+        scope.launch {
+            try { syncLibrary(owner, library, pull = false) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Durable changes retry on foreground and refresh. */ }
+        }
+    }
     fun bind(owner: String?) { mutable.update { if (it.ownerId == owner) it else XpopState(ownerId = owner) } }
     fun dismissReward(id: Long) { mutable.update { if (it.reward?.id == id) it.copy(reward = null) else it } }
 

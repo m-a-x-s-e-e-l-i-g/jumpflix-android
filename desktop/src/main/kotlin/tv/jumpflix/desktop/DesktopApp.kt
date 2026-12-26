@@ -34,13 +34,14 @@ import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import tv.jumpflix.data.*
+import tv.jumpflix.xpop.watchKey
 import tv.jumpflix.ui.*
 import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.painterResource
 import tv.jumpflix.desktop.resources.*
 
 @Composable
-internal fun DesktopApp(repository: CatalogClient, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit) {
+internal fun DesktopApp(repository: CatalogClient, account: DesktopAccount, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit) {
     var catalog by remember { mutableStateOf<Catalog?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -54,17 +55,17 @@ internal fun DesktopApp(repository: CatalogClient, fullscreen: Boolean, toggleFu
         catch (failure: Exception) { error = failure.message ?: "Could not refresh the catalog." }
         finally { loading = false }
     }
-    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl)
+    DesktopBrowse(catalog, loading, error, { if (!loading) refresh++ }, repository::series, fullscreen, toggleFullscreen, openUrl, account = account)
 }
 
 private enum class Destination(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Account("Account", Icons.Outlined.Person), About("About", Icons.Outlined.Info),
+    Home("Home", Icons.Outlined.Home), Search("Search", Icons.Outlined.Search), Library("My list", Icons.Outlined.BookmarkBorder), Account("Account", Icons.Outlined.Person), About("About", Icons.Outlined.Info),
 }
 
 @Composable
 internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, refresh: () -> Unit,
     series: suspend (String) -> CatalogItem, fullscreen: Boolean, toggleFullscreen: () -> Unit, openUrl: (String) -> Unit,
-    player: @Composable (DesktopPlayback) -> Unit = { EmbeddedVideo(it) },
+    player: (@Composable (DesktopPlayback) -> Unit)? = null,
     account: DesktopAccount = remember { DesktopAccount.configured() }) {
     val font = FontFamily(Font(Res.font.noto_sans))
     val wordmark = FontFamily(Font(Res.font.bebas_neue))
@@ -139,7 +140,21 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                             open(playing.fallbackUrl)
                         }
                     }
-                    player(playing)
+                    if (player != null) player(playing) else {
+                        var lastUpload by remember(playing) { mutableLongStateOf(0L) }
+                        EmbeddedVideo(playing) { position, duration ->
+                            if (playback == playing && account.profile != null) {
+                                val previouslySeen = account.seen(playing.mediaId)
+                                account.record(playing.mediaId, playing.title, position, duration)
+                                val now = System.currentTimeMillis()
+                                if (now - lastUpload >= 30_000 || (!previouslySeen && account.seen(playing.mediaId))) {
+                                    lastUpload = now
+                                    scope.launch { account.flush() }
+                                }
+                            }
+                        }
+                        DisposableEffect(playing) { onDispose { scope.launch { account.flush() } } }
+                    }
                 }
                 LaunchedEffect(playing) { backFocus.requestFocus() }
                 return@Box
@@ -155,17 +170,41 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                     Spacer(Modifier.weight(1f))
                     TvButton(if (fullscreen) "Windowed" else "Fullscreen", if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         Modifier.fillMaxWidth(), onClick = toggleFullscreen)
-                    Text("Alpha 28", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text("Alpha 29", style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val item = selected
                     when {
                         item != null -> Details(item, detailLoading, detailError, { selected = null }, { detailAttempt++ }, open,
-                            { playback = it })
+                            account, { scope.launch {
+                                account.toggle(item.id)
+                                account.error?.let { snackbar.showSnackbar(it) }
+                            } }, { playback = it })
+                        destination == Destination.Library -> {
+                            LaunchedEffect(Unit) { account.refresh() }
+                            Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                                PageHeading("My list")
+                                if (account.profile == null) {
+                                    Text("Sign in to see your private list across devices.", color = Muted)
+                                    TvButton("Sign in", Icons.Outlined.Person, active = true) { destination = Destination.Account }
+                                } else {
+                                    val saved = account.saved.mapNotNull { id -> visible.find { it.id == id } }
+                                    if (account.busy) LinearProgressIndicator(color = Accent)
+                                    account.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                    if (saved.isEmpty() && !account.busy) Text("Use the bookmark on a film or series to save it here.", color = Muted)
+                                    LazyVerticalGrid(GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                                        items(saved, key = { it.id }) { film ->
+                                            DesktopPoster(film, watched = film.id in account.watched) { selected = film }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         destination == Destination.Account -> AccountPanel(account, openUrl) { editingText = it }
                         destination == Destination.About -> Column(Modifier.padding(36.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                             PageHeading("JUMPFLIX", "Parkour cinema, made for the big screen.")
-                            Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Sign in under Account to see your XPOP and watched titles. Desktop playback does not update your history yet.", color = Muted)
+                            Text("Watch films and episodes in JUMPFLIX. Some titles need to open in a browser. Sign in under Account to see your XPOP and watched titles. Your private list and viewing progress sync when signed in.", color = Muted)
                             Text("Arrow keys move focus · Enter selects · Esc goes back · F11 toggles fullscreen", color = Ink)
                             Text("${visible.size} available titles · Catalog ${catalog?.generatedAt ?: "not loaded"}", color = Muted)
                             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -190,7 +229,7 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
                                 items(results, key = { it.id }) { film -> DesktopPoster(film, watched = film.id in account.watched) { selected = film } }
                             }
                         }
-                        else -> Home(visible, account.watched) { selected = it }
+                        else -> Home(visible, account.watched, account.progress) { selected = it }
                     }
                 }
             }
@@ -199,11 +238,12 @@ internal fun DesktopBrowse(catalog: Catalog?, loading: Boolean, error: String?, 
 }
 
 @Composable
-private fun Home(films: List<CatalogItem>, watched: Set<String>, select: (CatalogItem) -> Unit) {
+private fun Home(films: List<CatalogItem>, watched: Set<String>, progress: List<Progress>, select: (CatalogItem) -> Unit) {
     val featured = remember(films, LocalDate.now(), watched) { dailyFeatured(films, LocalDate.now(), watched) }
     var feature by remember { mutableIntStateOf(0) }
     var shuffle by remember { mutableIntStateOf(0) }
     val fresh = remember(films) { films.sortedByDescending { it.addedAt }.take(24) }
+    val continuing = remember(films, progress, watched) { continueWatching(films, progress, watched) }
     val explore = remember(films, shuffle) { films.shuffled() }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(28.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (featured.isNotEmpty()) item {
@@ -223,6 +263,7 @@ private fun Home(films: List<CatalogItem>, watched: Set<String>, select: (Catalo
                 }
             }
         }
+        if (continuing.isNotEmpty()) item { FilmRow("Continue watching", continuing, watched, select, progress = progress) }
         item { FilmRow("New", fresh, watched, select) }
         item { FilmRow("Explore", explore, watched, select, shuffle) { shuffle++ } }
         if (films.isEmpty()) item { Column(Modifier.padding(30.dp)) { PageHeading("No films available", "Check About for catalog status.") } }
@@ -230,7 +271,7 @@ private fun Home(films: List<CatalogItem>, watched: Set<String>, select: (Catalo
 }
 
 @Composable
-private fun FilmRow(title: String, films: List<CatalogItem>, watched: Set<String>, select: (CatalogItem) -> Unit, shuffle: Int = 0, randomize: (() -> Unit)? = null) {
+private fun FilmRow(title: String, films: List<CatalogItem>, watched: Set<String>, select: (CatalogItem) -> Unit, shuffle: Int = 0, progress: List<Progress> = emptyList(), randomize: (() -> Unit)? = null) {
     val row = rememberLazyListState()
     LaunchedEffect(shuffle) { if (shuffle > 0) row.scrollToItem(0) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -239,17 +280,18 @@ private fun FilmRow(title: String, films: List<CatalogItem>, watched: Set<String
             randomize?.let { TvButton("Randomize", Icons.Outlined.Shuffle, onClick = it) }
         }
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 30.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(films, key = { it.id }) { film -> DesktopPoster(film, Modifier.width(154.dp), film.id in watched) { select(film) } }
+            items(films, key = { it.id }) { film -> DesktopPoster(film, Modifier.width(154.dp), film.id in watched, progress.firstOrNull { it.itemId == film.id }) { select(film) } }
         }
     }
 }
 
 @Composable
-private fun DesktopPoster(film: CatalogItem, modifier: Modifier = Modifier, watched: Boolean, onClick: () -> Unit) {
+private fun DesktopPoster(film: CatalogItem, modifier: Modifier = Modifier, watched: Boolean, progress: Progress? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Surface(onClick, modifier.onFocusChanged { focused = it.isFocused }.testTag("poster-${film.id}"), shape = RoundedCornerShape(10.dp), color = Background,
         border = BorderStroke(2.dp, if (focused) Ink else Color.Transparent)) {
-        Column { FilmPosterContent(film.title, film.metadata.ifBlank { if (film.type == "series") "Series" else "Film" }, film.paid, watched = watched) { Artwork(film, it) } }
+        Column { FilmPosterContent(film.title, film.metadata.ifBlank { if (film.type == "series") "Series" else "Film" }, film.paid, watched = watched,
+            progress = progress?.takeIf { it.durationMs > 0 }?.let { it.positionMs.toFloat() / it.durationMs }) { Artwork(film, it) } }
     }
 }
 
@@ -263,10 +305,13 @@ private fun Artwork(film: CatalogItem, modifier: Modifier, wide: Boolean = false
 
 @Composable
 private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: () -> Unit, retry: () -> Unit,
-    open: (String) -> Unit, play: (DesktopPlayback) -> Unit) {
+    open: (String) -> Unit, account: DesktopAccount, toggleSaved: () -> Unit, play: (DesktopPlayback) -> Unit) {
     val first = remember(film.id) { FocusRequester() }
-    var season by remember(film.id) { mutableIntStateOf(0) }
     val seasons = film.availableSeasons
+    val episode = account.progress.firstOrNull { it.itemId == film.id }?.key?.substringAfter(":ep:", "")
+    var season by remember(film.id, seasons) {
+        mutableIntStateOf(seasons.indexOfFirst { row -> row.episodes.any { it.id == episode } }.coerceAtLeast(0))
+    }
     LazyColumn(contentPadding = PaddingValues(30.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item {
             TvButton("Back", Icons.AutoMirrored.Outlined.ArrowBack, Modifier.focusRequester(first), onClick = back)
@@ -280,16 +325,29 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                     if (film.creators.isNotEmpty()) Text(film.creators.joinToString(" · "), color = Ink)
                     if (film.starring.isNotEmpty()) Text(film.starring.joinToString(" · "), color = Muted)
                     Text(film.description, color = Muted, style = MaterialTheme.typography.bodyLarge)
+                    if (account.profile != null) {
+                        val saved = film.id in account.saved
+                        OutlinedIconButton(onClick = toggleSaved, enabled = !account.busy) {
+                            Icon(if (saved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                if (saved) "Remove from my list" else "Save to my list", tint = if (saved) Accent else Ink)
+                        }
+                    }
                     if (film.type != "series" || film.paid) {
                         val source = film.playback?.takeIf { !film.paid && it.embeddedOnDesktop }
                         val label = when {
                             film.paid -> "View access options"
+                            source != null && account.seen(film.id) -> "Rewatch"
+                            source != null && account.resume(film.id) > 0 -> "Resume"
                             source != null -> "Watch film"
                             else -> "Watch in browser"
                         }
                         TvButton(label, Icons.Outlined.PlayArrow, active = true) {
                             val url = playbackUrl(film)
-                            if (source != null) play(DesktopPlayback(film.title, source, url, websitePlayerUrl(film.slug))) else open(url)
+                            if (source != null) {
+                                val start = account.resume(film.id)
+                                play(DesktopPlayback(film.title, source, url, websitePlayerUrl(film.slug, start = start),
+                                    watchKey(film.id, source), start))
+                            } else open(url)
                         }
                     }
                 }
@@ -307,11 +365,18 @@ private fun Details(film: CatalogItem, loading: Boolean, error: String?, back: (
                 }
                 val selectedSeason = seasons[season.coerceIn(0, seasons.lastIndex)]
                 items(selectedSeason.episodes, key = { it.id }) { episode ->
-                    TvButton("${episode.position}. ${episode.title}", Icons.Outlined.PlayArrow, Modifier.fillMaxWidth()) {
+                    val mediaId = watchKey(film.id, null, episode.id)
+                    val start = account.resume(mediaId)
+                    val suffix = when {
+                        account.seen(mediaId) -> "  /  Rewatch"
+                        start > 0 -> "  /  Resume"
+                        else -> ""
+                    }
+                    TvButton("${episode.position}. ${episode.title}$suffix", Icons.Outlined.PlayArrow, Modifier.fillMaxWidth()) {
                         episode.playback?.let { source ->
                             if (source.embeddedOnDesktop) {
                                 play(DesktopPlayback(episode.title, source, if (source.native) film.url else source.url,
-                                    websitePlayerUrl(film.slug, selectedSeason.number, episode.position)))
+                                    websitePlayerUrl(film.slug, selectedSeason.number, episode.position, start), mediaId, start))
                             } else open(source.url)
                         }
                     }

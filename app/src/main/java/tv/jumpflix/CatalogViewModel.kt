@@ -26,6 +26,7 @@ data class CatalogState(
     val loading: Boolean = true,
     val cached: Boolean = true,
     val error: String? = null,
+    val libraryError: Boolean = false,
     val saved: Set<String> = emptySet(),
     val progress: List<Progress> = emptyList(),
     val selected: CatalogItem? = null,
@@ -39,7 +40,8 @@ data class CatalogState(
 class CatalogViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = CatalogRepository(application)
     private val musicRepository = MusicSearchRepository(application)
-    private val library = LibraryStore(application)
+    private var library = LibraryStore(application)
+    private var libraryOwner: String? = null
     private val accounts = AccountRepository.get(application)
     private val rewards = XpopRepository.get(application)
     val xpop = rewards.state
@@ -55,8 +57,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     init {
         restoreAccount()
         viewModelScope.launch {
-            val local = withContext(Dispatchers.IO) { library.saved() to library.progress() }
-            mutable.update { it.copy(saved = local.first, progress = local.second) }
+            reloadLibrary()
             repository.saved()?.let { catalog -> mutable.update { it.copy(catalog = catalog) } }
             musicRepository.saved()?.let { music -> mutable.update { it.copy(music = music) } }
             refresh()
@@ -66,6 +67,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     fun refresh() {
         if (refreshing) return
         refreshing = true
+        syncLibrary()
         refreshMusic()
         mutable.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -111,11 +113,32 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
         }
     }
     fun closeDetail() { mutable.update { it.copy(selected = null, detailLoading = false, detailError = null) } }
-    fun toggleSaved(id: String) { mutable.update { it.copy(saved = library.toggle(id)) } }
+    fun toggleSaved(id: String) {
+        val saved = library.toggle(id)
+        mutable.update { it.copy(saved = saved) }
+        syncLibrary(pull = false)
+    }
+
     fun reloadLibrary() {
+        val store = library
         viewModelScope.launch {
-            val progress = withContext(Dispatchers.IO) { library.progress() }
-            mutable.update { it.copy(progress = progress) }
+            val (saved, progress) = withContext(Dispatchers.IO) { store.saved() to store.progress() }
+            if (store === library) mutable.update { it.copy(saved = saved, progress = progress) }
+        }
+    }
+
+    fun syncLibrary(pull: Boolean = true) {
+        val owner = libraryOwner ?: return
+        val store = library
+        viewModelScope.launch {
+            try {
+                rewards.syncLibrary(owner, store, pull)
+                if (store === library) mutable.update { it.copy(libraryError = false) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (store === library) mutable.update { it.copy(libraryError = true) }
+            }
+            if (store === library) reloadLibrary()
         }
     }
 
@@ -198,7 +221,14 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun accountReady(profile: AccountProfile?) {
+        if (profile?.id != libraryOwner) {
+            libraryOwner = profile?.id
+            library = LibraryStore(getApplication(), libraryOwner)
+            mutable.update { it.copy(saved = emptySet(), progress = emptyList(), libraryError = false) }
+            reloadLibrary()
+        }
         rewards.bind(profile?.id)
+        syncLibrary()
         if (profile == null) { interactionGeneration++; interactionMutable.value = MediaAccountState(); return }
         refreshXpop()
         mutable.value.selected?.let(::loadInteractions)

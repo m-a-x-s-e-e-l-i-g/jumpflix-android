@@ -18,7 +18,7 @@ class XpopFailure(val status: Int) : IOException(if (status == 401) "Sign in aga
 /** Uses only the public key and the current user's bearer token, under existing RLS. */
 class XpopApi(private val baseUrl: String, private val publicKey: String,
     private val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()) {
-    private fun request(session: AuthSession, path: String, filters: Map<String, String> = emptyMap(), body: JSONObject? = null,
+    internal fun request(session: AuthSession, path: String, filters: Map<String, String> = emptyMap(), body: JSONObject? = null,
         method: String = "GET", prefer: String? = null): String {
         val url = baseUrl.toHttpUrl().newBuilder().addPathSegments("rest/v1/$path")
         filters.forEach { (key, value) -> url.addQueryParameter(key, value) }

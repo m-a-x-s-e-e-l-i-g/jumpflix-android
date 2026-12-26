@@ -110,6 +110,24 @@ class DesktopBrowseTest {
         }
     }
 
+    @Test fun `continue watching plays from the selected position`() {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.loginResponses()
+            val account = DesktopAccount(server.url("/").toString(), "public")
+            kotlinx.coroutines.runBlocking { account.signIn("a@example.test", "password") }
+            val film = fixture().visibleItems.first { !it.paid && it.type == "movie" && it.playback?.kind == "youtube" }.copy(id = "movie:555")
+            val catalog = Catalog(listOf(film), "fixture")
+            account.record("movie:555:yt:abc", film.title, 45000, 180000)
+            ui.setContent { DesktopBrowse(catalog, false, null, {}, { error("Not a series") }, false, {}, {},
+                player = { playback -> androidx.compose.material3.Text("Start ${playback.startSeconds}") }, account = account) }
+            ui.onNodeWithText("Continue watching").assertExists()
+            ui.onAllNodesWithTag("poster-movie:555").onFirst().performClick()
+            ui.onNodeWithContentDescription("Save to my list").assertExists()
+            ui.onNodeWithText("Resume").performScrollTo().performClick()
+            ui.onNodeWithText("Start 45").assertExists()
+        }
+    }
+
     private fun screenshot(name: String) {
         val image = ui.onRoot().captureToImage()
         val pixels = image.toPixelMap()
