@@ -69,7 +69,7 @@ function hero(film) {
   const actions = text('div', '', 'actions');
   if (detail) actions.append(button('← Back', back));
   if (film.type === 'series') {
-    actions.append(button('Episodes', () => $('extra').querySelector('button')?.focus(), 'primary'));
+    actions.append(button('Episodes', () => $('seasons')?.querySelector('button')?.focus(), 'primary'));
   } else {
     actions.append(playButton(film));
   }
@@ -89,7 +89,7 @@ function back() {
   (card || $(screen)).focus({preventScroll:true});
 }
 function show(film) {
-  const area = document.activeElement.closest('section')?.id || 'grid';
+  const area = document.activeElement.closest('section')?.id || 'browse';
   origin = {id:film.id, y:window.scrollY, area};
   $('profile').hidden = $('continuing').hidden = true;
   detail = film;
@@ -99,16 +99,45 @@ function show(film) {
   window.scrollTo(0,0);
   $('hero').querySelector('.primary').focus();
 }
+let exploreOrder = [];
+function shuffleExplore() {
+  const others = films.slice(6).map(f=>f.id);
+  for (let i=others.length-1;i>0;i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [others[i],others[j]] = [others[j],others[i]];
+  }
+  exploreOrder = others;
+}
+$('shuffle').onclick = () => { shuffleExplore(); limit = 30; render(); $('shuffle').focus({preventScroll:true}); };
+function homeRows() {
+  if (films.length <= 6) return films;
+  if (!exploreOrder.length) shuffleExplore();
+  const byId = new Map(films.slice(6).map(f=>[f.id,f]));
+  const ordered = [];
+  for (const id of exploreOrder) {
+    if (byId.has(id)) { ordered.push(byId.get(id)); byId.delete(id); }
+  }
+  return [...films.slice(0,6), ...ordered, ...byId.values()];
+}
 function cards(from = 0) {
   const chunk = document.createDocumentFragment();
-  for (const film of rows.slice(from,limit)) {
+  const picks = document.createDocumentFragment();
+  const term = fold($('query').value.trim());
+  for (let i=from; i<Math.min(limit,rows.length); i++) {
+    const film = rows[i];
     const card = button('',() => show(film),'card');
     card.dataset.id = film.id;
     card.append(poster(film), text('span',film.title));
     if (historyFor(film)?.seen) card.append(text('b','✓ Watched','seen'));
-    chunk.append(card);
+    if (screen === 'search') {
+      const song = songMatch(film,term);
+      if (song) card.append(text('span','♫ '+song.title+' · '+song.artist,'track'));
+    }
+    (screen === 'home' && i >= 6 ? picks : chunk).append(card);
   }
   $('grid').append(chunk);
+  $('picks').append(picks);
+  $('explore').hidden = screen !== 'home' || rows.length <= 6;
   $('more').hidden = rows.length <= limit;
 }
 function render() {
@@ -121,20 +150,24 @@ function render() {
   $('query').hidden = screen !== 'search';
   nav.forEach(id => $(id).setAttribute('aria-current',String(screen === id)));
   if (screen === 'account') { showProfile(); return; }
+  if (screen === 'search') loadMusic();
   const term = fold($('query').value.trim());
   rows = screen === 'list' ? films.filter(f => isSaved(f)) :
-    screen === 'search' ? films.filter(f => f.keywords.includes(term)) : films;
-  const picks = screen === 'home' ? films.filter(f => embed(f) && f.thumbnail && !historyFor(f)?.seen && (!member || member.history)) : [];
+    screen === 'search' ? films.filter(f => f.keywords.includes(term) || songMatch(f,term)) : homeRows();
+  showMatches(term);
+  const picks = screen === 'home' ? films.filter(f => (embed(f) || nativeVideo(f)) && f.thumbnail && !historyFor(f)?.seen && (!member || member.history)) : [];
   hero(picks[Math.floor(Date.now()/86400000) % picks.length]);
   $('heading').textContent = screen === 'home' ? 'New' : screen === 'list' ?
     (rows.length ? 'My list' : 'Your list is empty') : rows.length + ' results';
   visible.disconnect();
   $('grid').replaceChildren();
+  $('picks').replaceChildren();
   cards();
   if (screen === "home") showContinue();
 }
 function navigate(id) {
   if (id !== 'account') $('password').value = '';
+  if (id !== 'search') $('query').value = '';
   targetEpisode = null;
   screen = id;
   detail = null;
@@ -150,20 +183,22 @@ $('more').onclick = () => {
   const prev = limit;
   limit += 30;
   cards(prev);
-  $('grid').children[prev]?.focus();
+  $('browse').querySelectorAll('.card')[prev]?.focus();
 };
 document.addEventListener('keydown', e => {
   if (e.key === 'F11') { e.preventDefault(); send('fullscreen'); return; }
   if (e.key === 'Escape') {
     e.preventDefault();
-    if ($('player').open) $('player').close();
+    if ($('sheet').open) $('sheet').close();
+    else if (cancelNext()) return;
+    else if ($('player').open) $('player').close();
     else if (detail || screen !== 'home') back();
     else send('exitfull');
     return;
   }
   if (e.target.matches('textarea,select') || (e.target.matches('input') && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
   if (!e.key.startsWith('Arrow') || e.target.matches('video')) return;
-  const root = $('player').open ? $('player') : document;
+  const root = $('sheet').open ? $('sheet') : $('player').open ? $('player') : document;
   const rect = document.activeElement.getBoundingClientRect();
   const horizontal = ['ArrowLeft','ArrowRight'].includes(e.key);
   const sign = ['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1;
@@ -193,7 +228,7 @@ function receive(items, live, probe) {
     const focus = current.dataset.id;
     const action = [...document.querySelectorAll('.actions button')].indexOf(current);
     render();
-    if (focus) ([...$('grid').children].find(c => c.dataset.id === focus) || $(screen)).focus({preventScroll:true});
+    if (focus) ([...$('browse').querySelectorAll('.card')].find(c => c.dataset.id === focus) || $(screen)).focus({preventScroll:true});
     else if (action >= 0) document.querySelectorAll('.actions button')[action]?.focus({preventScroll:true});
     else if (!live) $('home').focus();
   }

@@ -22,8 +22,9 @@
 ## Rust desktop preview
 
 The [small desktop client](desktop-rust/README.md) shares one codebase across
-Windows, Linux and macOS. Preview 2 adds JUMPFLIX accounts, XPOP and statistics,
-private lists, ratings, reviews, and viewing history for films and episodes.
+Windows, Linux and macOS. Preview 3 includes optional persistent sign-in, XPOP,
+private lists, viewing history, public reviews, filmmaker and athlete profiles,
+song search, timestamped credits, Explore shuffle and episode autoplay.
 See the client README for platform requirements and current limitations.
 
 ## What it does
@@ -38,7 +39,7 @@ See the client README for platform requirements and current limitations.
 One APK supports both phone and TV layouts. Android TV remains the main target.
 Built with Kotlin, Compose Multiplatform, and Android Media3.
 
-The desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
+The Compose desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
 arrow-key navigation, portrait posters, search and film/episode details. Current
 desktop source opens the JUMPFLIX website player inside the app, with a local player
 as a fallback. Desktop sign-in lasts for the current app session and includes
@@ -146,7 +147,7 @@ Checksums and a standalone installation guide are included with the release.
 - A saved catalog keeps browsing available when refresh fails. Streaming needs internet.
 - All platforms refresh from the live JUMPFLIX catalog. A bundled copy is used
   on first launch if the API is unreachable.
-- Desktop sign-in lasts until you close the app. Keep the computer online to sync.
+- Compose desktop sign-in lasts until you close the app. Rust can remember your login. Keep the computer online to sync.
   Playback in an external browser or provider app cannot report back to JUMPFLIX.
 - Casting, offline video downloads and iOS are not included yet.
 

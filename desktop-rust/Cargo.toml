@@ -1,6 +1,6 @@
 [package]
 name = "jumpflix"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
@@ -19,6 +19,15 @@ sha2 = "0.10"
 md5 = "0.8"
 url = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-openssl"] }
 
 [build-dependencies]
 flate2 = "1"

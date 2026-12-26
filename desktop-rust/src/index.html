@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/player.js"></script></head>
+<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/discovery.js"></script><script defer src="/player.js"></script></head>
 <body>
 <header>
 <div class="brand"><img src="/popcorn.png" alt="">JUMPFLIX</div>
@@ -11,22 +11,26 @@
 </header>
 <main>
 <section id="profile" hidden>
+<label class="autoplay">Autoplay next episode <select id="delay"><option value="0">Off</option><option value="5">5s</option><option value="8" selected>8s</option><option value="15">15s</option></select></label>
 <form id="signin" autocomplete="off">
 <small>JUMPFLIX ACCOUNT</small><h1>Sign in</h1>
 <p>Sync your list, viewing history and XPOP.</p>
 <label>Email<input id="email" type="email" required maxlength="320" autocomplete="off"></label>
 <label>Password<input id="password" type="password" required maxlength="1024" autocomplete="off"></label>
+<label class="remember"><input id="remember" type="checkbox">Keep me signed in on this computer</label>
 <button class="primary" type="submit">Sign in</button>
 <button type="button" id="google" hidden>Continue with Google</button>
-<p>Closing this app signs you out on this computer.</p>
+<button id="restore" type="button" hidden>Retry saved sign-in</button>
 </form>
 <div id="member"></div>
 <button id="cancel" hidden>Cancel Google sign-in</button>
 </section>
 <div id="notice" role="status" hidden></div><section id="hero" hidden></section>
 <section hidden id="extra"></section><section id="continuing" hidden></section>
-<section id="browse"><input type="search" id="query" placeholder="Search films, athletes and filmmakers" aria-label="Search films, athletes and filmmakers" hidden>
-<h2 id="heading">Loading films…</h2><div id="grid"></div><button hidden id="more">Show more</button></section>
+<section id="browse"><input type="search" id="query" placeholder="Search films, people, songs and artists" aria-label="Search films, people, songs and artists" hidden>
+<div id="matches" hidden></div>
+<h2 id="heading">Loading films…</h2><div id="grid"></div><div id="explore" hidden><div class="section-title"><h2>Explore</h2><button id="shuffle">↝ Shuffle</button></div><div id="picks" class="posters"></div></div><button hidden id="more">Show more</button></section>
 </main>
-<dialog id="player"><div><button id="back">← Back</button><strong id="playing"></strong><button id="source">Watch on web</button></div></dialog>
+<dialog id="player"><div><button id="back">← Back</button><strong id="playing"></strong><button id="credits">Spots &amp; songs</button><button id="source">Watch on web</button></div><aside id="nextUp" hidden><strong id="nextLabel"></strong><button class="primary" id="playNext">Play now</button><button id="cancelNext">Cancel</button></aside></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="section-title"><h2 id="sheetTitle"></h2><button id="closeSheet">Close</button></div><div id="sheetBody"></div></dialog>
 </body></html>

@@ -20,7 +20,7 @@ pub struct Api {
 }
 pub struct Session {
     token: String,
-    refresh: String,
+    pub(crate) refresh: String,
     expires: i64,
     pub owner: String,
     pub profile: Value,
@@ -161,15 +161,16 @@ impl Api {
         })
     }
 
-    pub fn renew(&self, user: &mut Session) -> Result<()> {
+    pub fn renew(&self, user: &mut Session) -> Result<bool> {
         if user.expires <= OffsetDateTime::now_utc().unix_timestamp() + 60 {
             let new = self.login("refresh_token", json!({"refresh_token":user.refresh}))?;
             if new.owner != user.owner {
                 return Err(EXPIRED);
             }
             *user = new;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     pub fn rest(

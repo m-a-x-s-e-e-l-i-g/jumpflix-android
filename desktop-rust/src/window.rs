@@ -125,6 +125,7 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
             let (kind, content): (&str,&[u8]) = match req.uri().path() {
                 "/" => ("text/html; charset=utf-8",include_bytes!("index.html")),
                 "/account.js" => ("text/javascript; charset=utf-8",include_bytes!("account.js")),
+                "/discovery.js" => ("text/javascript; charset=utf-8",include_bytes!("discovery.js")),
                 "/player.js" => ("text/javascript; charset=utf-8",include_bytes!("player.js")),
                 "/kernel.svg" => ("image/svg+xml",include_bytes!("kernel.svg")),
                 "/app.js" => ("text/javascript; charset=utf-8",include_bytes!("app.js")),
@@ -151,6 +152,13 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
                 cmd["key"]=Value::Null;
                 match cmd["op"].as_str() {
                     Some("cancel")=>cancel.store(true,Ordering::Release),
+                    Some("music"|"reviews"|"spots")=>{
+                        let sender=proxy.clone();
+                        std::thread::spawn(move || {
+                            let reply=crate::discovery::reply(&Api::new(),&cmd);
+                            let _=sender.send_event(Message::Reply(reply));
+                        });
+                    }
                     Some("series")=>{
                         let sender=proxy.clone();
                         std::thread::spawn(move || {

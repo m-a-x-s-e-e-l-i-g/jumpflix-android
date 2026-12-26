@@ -4,6 +4,7 @@ use crate::{
     api::{Api, Result, Session, EXPIRED, MERGE, SERVICE},
     history::{media_number, Update},
     oauth,
+    vault::Vault,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
@@ -12,6 +13,9 @@ use time::OffsetDateTime;
 #[derive(Default)]
 pub struct Account {
     user: Option<Session>,
+    pub(crate) vault: Vault,
+    remember: bool,
+    warning: Option<&'static str>,
     state: Value,
     pending: BTreeMap<String, Update>,
 }
@@ -73,6 +77,73 @@ fn stats(api: &Api, u: &Session) -> Result<Value> {
 }
 
 impl Account {
+    fn persist(&mut self) {
+        if let Some(user) = &self.user {
+            if self.remember {
+                if let Err(message) = self.vault.save(&user.owner, &user.refresh) {
+                    self.remember = false;
+                    self.warning = Some(self.vault.clear().err().unwrap_or(message));
+                }
+            }
+        }
+    }
+
+    fn renew(&mut self, api: &Api) -> Result<()> {
+        let user = self.user.as_mut().ok_or(EXPIRED)?;
+        match api.renew(user) {
+            Ok(true) => {
+                self.state["profile"] = user.profile.clone();
+                self.persist();
+            }
+            Ok(false) => {}
+            Err(EXPIRED) => {
+                self.user = None;
+                self.state = Value::Null;
+                self.pending.clear();
+                self.forget()?;
+                return Err(EXPIRED);
+            }
+            Err(message) => return Err(message),
+        }
+        Ok(())
+    }
+
+    fn forget(&mut self) -> Result<()> {
+        self.remember = false;
+        self.vault.clear()
+    }
+
+    fn restore(&mut self, api: &Api) -> Result<()> {
+        if self.user.is_some() {
+            return Ok(());
+        }
+        let result = self.vault.read().and_then(|saved| {
+            let Some((owner, refresh)) = saved else {
+                return Ok(None);
+            };
+            let session = api.login("refresh_token", json!({"refresh_token":refresh}))?;
+            if session.owner != owner {
+                return Err(EXPIRED);
+            }
+            Ok(Some(session))
+        });
+        match result {
+            Ok(None) => return Ok(()),
+            Err(EXPIRED) => {
+                self.forget()?;
+                return Err(EXPIRED);
+            }
+            Err(message) => return Err(message),
+            Ok(Some(session)) => {
+                self.remember = true;
+                self.state = json!({"profile":session.profile});
+                self.user = Some(session);
+                self.persist();
+            }
+        }
+        self.load(api)
+    }
+
     fn load(&mut self, api: &Api) -> Result<()> {
         self.flush(api)?;
         let u = self.user.as_ref().ok_or(EXPIRED)?;
@@ -97,8 +168,8 @@ impl Account {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let u = self.user.as_mut().ok_or(EXPIRED)?;
-        api.renew(u)?;
+        self.renew(api)?;
+        let u = self.user.as_ref().ok_or(EXPIRED)?;
         let mut refresh = false;
         while let Some((key, value)) = self.pending.first_key_value() {
             let added = api
@@ -117,7 +188,7 @@ impl Account {
     fn execute(&mut self, api: &Api, c: &Value, cancel: &AtomicBool) -> Result<()> {
         let op = c["op"].as_str().ok_or(SERVICE)?;
         if op == "resumeSession" {
-            return Ok(());
+            return self.restore(api);
         }
         if c["owner"].as_str() != self.user.as_ref().map(|u| u.owner.as_str()) {
             return Err(EXPIRED);
@@ -127,8 +198,8 @@ impl Account {
                 if (op == "link") != self.user.is_some() {
                     return Err(EXPIRED);
                 }
-                if let Some(u) = &mut self.user {
-                    api.renew(u)?;
+                if self.user.is_some() {
+                    self.renew(api)?;
                     self.flush(api)?;
                 }
                 let session = if op == "login" {
@@ -138,11 +209,19 @@ impl Account {
                 } else {
                     oauth::google(api, self.user.as_ref(), cancel)?
                 };
+                if op != "link" {
+                    self.remember = c["remember"] == true;
+                    if !self.remember {
+                        self.vault.clear()?;
+                    }
+                }
                 self.state = json!({"profile":session.profile});
                 self.user = Some(session);
+                self.persist();
                 return self.load(api);
             }
             "logout" => {
+                let forgotten = self.forget();
                 let flushed = self.flush(api);
                 let old = self.user.take().ok_or(EXPIRED)?;
                 self.state = Value::Null;
@@ -154,6 +233,7 @@ impl Account {
                     json!({}),
                     "",
                 );
+                forgotten?;
                 if flushed.is_err() {
                     return Err("Signed out. Recent progress could not be uploaded.");
                 }
@@ -163,11 +243,7 @@ impl Account {
             }
             _ => {}
         }
-        let u = self.user.as_mut().ok_or(EXPIRED)?;
-        api.renew(u)?;
-        if op == "refresh" {
-            return self.load(api);
-        }
+        // Queue playback before any network request, including an expired token refresh.
         if op == "watched" || op == "progress" {
             if !self.state["history"].is_object() {
                 return Err("Load your history before saving progress.");
@@ -183,6 +259,14 @@ impl Account {
             }
             return self.flush(api);
         }
+        self.renew(api)?;
+        if op == "retryProgress" {
+            return self.flush(api);
+        }
+        if op == "refresh" {
+            return self.load(api);
+        }
+        let u = self.user.as_ref().ok_or(EXPIRED)?;
         let id = c["id"].as_str().ok_or(SERVICE)?;
         let n = media_number(id)?;
         match op {
@@ -234,6 +318,12 @@ impl Account {
     pub fn handle(&mut self, api: &Api, command: Value, cancel: &AtomicBool) -> Value {
         let error = self.execute(api, &command, cancel).err();
         // Never echo credentials, the original command, or HTTP error bodies.
-        json!({"op":command["op"],"account":self.state,"error":error})
+        json!({
+            "op":command["op"],
+            "account":self.state,
+            "remember":self.remember,
+            "pending":!self.pending.is_empty(),
+            "error":self.warning.take().or(error)
+        })
     }
 }

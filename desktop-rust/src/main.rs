@@ -5,8 +5,10 @@ mod account;
 mod account_tests;
 mod api;
 mod catalog;
+mod discovery;
 mod history;
 mod oauth;
+mod vault;
 mod window;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

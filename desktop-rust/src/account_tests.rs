@@ -14,6 +14,7 @@ struct Fixture {
     public: bool,
     completed: bool,
     renewed: bool,
+    offline: bool,
 }
 
 fn server() -> (Api, Arc<Mutex<Fixture>>) {
@@ -30,6 +31,11 @@ fn server() -> (Api, Arc<Mutex<Fixture>>) {
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 continue;
             };
+            // Accepted sockets can inherit non-blocking mode on Windows.
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             let mut reader = BufReader::new(&stream);
             let mut first = String::new();
             reader.read_line(&mut first).unwrap();
@@ -59,14 +65,33 @@ fn server() -> (Api, Arc<Mutex<Fixture>>) {
                 f.writes
                     .push((first.clone(), body.clone(), headers.clone()));
             }
-            if table.starts_with("/rest/") {
+            if matches!(
+                table,
+                "/rest/v1/video_songs" | "/rest/v1/reviews_with_author"
+            ) {
+                assert!(!headers.contains("authorization:"));
+            } else if table.starts_with("/rest/") {
                 assert!(headers.contains("authorization: bearer test-token"));
             }
+            if f.offline {
+                write!(
+                    stream,
+                    "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                continue;
+            }
             let result = match table {
+                "/rest/v1/video_songs" => {
+                    json!([{"id":1,"video_id":9,"song":{"title":"Night","artist":"Alex"},"start_offset_seconds":34}])
+                }
+                "/rest/v1/reviews_with_author" => {
+                    json!([{"id":5,"media_id":9,"author_name":"Sam@example.test","body":"Great!"},{"id":6,"media_id":7,"body":"Other"}])
+                }
                 "/auth/v1/token" => {
                     f.renewed = path.contains("refresh_token");
                     json!({"user":{"id":"fixture","email":"a@example.test","identities":[{"provider":"google"}]},
-                        "access_token":"test-token","refresh_token":"test-refresh","expires_in":if f.renewed{3600}else{10}})
+                        "access_token":"test-token","refresh_token":if f.renewed{"rotated"}else{"test-refresh"},"expires_in":if f.renewed{3600}else{10}})
                 }
                 "/rest/v1/rpc/user_stats_overview" => {
                     json!({"found":true,"watched_items":if f.completed{2}else{1},"ratings_count":2,"reviews_count":1})
@@ -184,4 +209,91 @@ fn never_write_to_public_list() {
         .writes
         .iter()
         .any(|(q, _, _)| q.contains("profile_list_items")));
+}
+
+#[test]
+fn remember_rotate_restart_and_sign_out() {
+    let (api, fixture) = server();
+    let mut client = Account::default();
+    let cancel = AtomicBool::new(false);
+    let response = client.handle(&api,json!({"op":"login","email":"a@example.test","password":"fixture-password","remember":true}),&cancel);
+    assert_eq!(response["remember"], true);
+    assert_eq!(client.vault.read().unwrap().unwrap().1, "test-refresh");
+    client.handle(&api, json!({"op":"refresh","owner":"fixture"}), &cancel);
+    assert_eq!(client.vault.read().unwrap().unwrap().1, "rotated");
+    let mut restarted = Account::default();
+    restarted.vault = client.vault;
+    fixture.lock().unwrap().offline = true;
+    let failed = restarted.handle(&api, json!({"op":"resumeSession"}), &cancel);
+    assert!(failed["account"].is_null());
+    assert_eq!(failed["error"], crate::api::SERVICE);
+    assert_eq!(restarted.vault.read().unwrap().unwrap().1, "rotated");
+    fixture.lock().unwrap().offline = false;
+    let reply = restarted.handle(&api, json!({"op":"resumeSession"}), &cancel);
+    assert_eq!(reply["account"]["profile"]["id"], "fixture");
+    assert_eq!(reply["account"]["stats"]["points"], 80);
+    assert!(!reply.to_string().contains("rotated"));
+    assert!(fixture
+        .lock()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|(_, b, _)| b["refresh_token"] == "rotated"));
+    restarted.handle(&api, json!({"op":"logout","owner":"fixture"}), &cancel);
+    assert!(restarted.vault.read().unwrap().is_none());
+    assert!(restarted.handle(&api, json!({"op":"resumeSession"}), &cancel)["account"].is_null());
+}
+
+#[test]
+fn reject_mismatched_restore_and_allow_session_only() {
+    let (api, _fixture) = server();
+    let mut client = Account::default();
+    let cancel = AtomicBool::new(false);
+    client.vault.save("other", "test-refresh").unwrap();
+    let reply = client.handle(&api, json!({"op":"resumeSession"}), &cancel);
+    assert!(reply["account"].is_null());
+    assert_eq!(reply["error"], crate::api::EXPIRED);
+    assert!(client.vault.read().unwrap().is_none());
+    let reply = client.handle(
+        &api,
+        json!({"op":"login","email":"a@example.test","password":"fixture-password"}),
+        &cancel,
+    );
+    assert_eq!(reply["remember"], false);
+    assert!(client.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn public_credits_and_reviews_do_not_use_a_session() {
+    let (api, _fixture) = server();
+    let songs = crate::discovery::reply(&api, &json!({"op":"music"}));
+    assert_eq!(songs["data"]["movie:9"][0]["title"], "Night");
+    let reviews = crate::discovery::reply(&api, &json!({"op":"reviews","id":"movie:9"}));
+    assert_eq!(reviews["data"]["entries"][0]["author"], "Sam");
+    assert_eq!(reviews["data"]["entries"].as_array().unwrap().len(), 1);
+    let invalid = crate::discovery::reply(&api, &json!({"op":"reviews","id":"movie:9&extra"}));
+    assert!(invalid["data"].is_null());
+}
+
+#[test]
+fn retry_progress_after_an_offline_token_refresh() {
+    let (api, fixture) = server();
+    let mut client = Account::default();
+    let cancel = AtomicBool::new(false);
+    client.handle(
+        &api,
+        json!({"op":"login","email":"a@example.test","password":"fixture-password"}),
+        &cancel,
+    );
+    fixture.lock().unwrap().offline = true;
+    let reply = client.handle(&api,json!({"op":"progress","owner":"fixture","media":"movie:9:yt:abc","position":55,"duration":100}),&cancel);
+    assert_eq!(reply["pending"], true);
+    fixture.lock().unwrap().offline = false;
+    let reply = client.handle(
+        &api,
+        json!({"op":"retryProgress","owner":"fixture"}),
+        &cancel,
+    );
+    assert_eq!(reply["pending"], false);
+    assert_eq!(reply["account"]["history"]["movie:9"]["position"], 55);
 }

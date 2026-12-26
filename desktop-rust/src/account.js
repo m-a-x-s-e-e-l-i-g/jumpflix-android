@@ -4,7 +4,7 @@ let member = null, capability, google = false, busy = '', noticeTimer;
 const episodes = new Map();
 const historyFor = film => member?.history?.[film.id];
 const isSaved = film => member ? member.saved?.includes(film.id) : guestList.has(film.id);
-let probeAccount = false;
+let probeAccount = false, retryTimer;
 function connectAccount(key, probe = false) {
   capability = key;
   probeAccount = probe;
@@ -18,13 +18,14 @@ function notice(message) {
 }
 function command(op, args = {}) {
   if (!capability) return notice('The app is still starting.');
-  if (!['series','progress','cancel','resumeSession'].includes(op)) {
+  if (!['series','progress','cancel','music','reviews','spots','retryProgress'].includes(op)) {
     if (busy) return;
     busy = op;
     $('cancel').hidden = !['google','link'].includes(op);
     $('signin').querySelectorAll('button').forEach(b => b.disabled = true);
-    notice($('cancel').hidden ? 'Syncing…' : 'Continue in your browser.');
+    if (op !== 'resumeSession') notice($('cancel').hidden ? 'Syncing…' : 'Continue in your browser.');
   }
+  if (op === 'login' || op === 'google') args.remember = $('remember').checked;
   send('account:' + JSON.stringify({op, key:capability, owner:member?.profile.id, ...args}));
 }
 $('signin').onsubmit = event => {
@@ -33,9 +34,11 @@ $('signin').onsubmit = event => {
   $('password').value = '';
 };
 $('google').onclick = () => { $('password').value = ''; command('google'); };
+$('restore').onclick = () => command('resumeSession');
 $('cancel').onclick = () => command('cancel');
 function onAccount(reply) {
   const {op, account, error} = reply;
+  if (['music','spots','reviews'].includes(op)) return discoveryReply(reply);
   if (op === 'support') {
     google = reply.google;
     $('google').hidden = !google;
@@ -44,7 +47,7 @@ function onAccount(reply) {
   }
   if (op === 'series') {
     if (reply.series) episodes.set(reply.slug, reply.series);
-    if (detail?.slug === reply.slug) episodeRows(reply.series);
+    if (detail?.slug === reply.slug && detail.type === 'series') episodeRows(reply.series);
     return;
   }
   if (busy === op) {
@@ -54,7 +57,14 @@ function onAccount(reply) {
   }
   if (op === 'resumeSession') {
     if (probeAccount) send('probe:account-bridge-ready');
-    if (!account) return;
+    $('restore').hidden = !!account || !error;
+    if (!account) { if (error) notice(error); return; }
+  }
+  clearTimeout(retryTimer);
+  if (account && reply.pending) {
+    retryTimer = setTimeout(() => {
+      if (member?.profile.id === account.profile.id) command('retryProgress');
+    },30000);
   }
   const old = member?.stats?.points;
   const previous = member;
@@ -63,20 +73,31 @@ function onAccount(reply) {
     $('member').replaceChildren();
     $('continuing').replaceChildren();
     $('grid').replaceChildren();
+    $('picks').replaceChildren();
     $('hero').replaceChildren();
     $('extra').replaceChildren();
     if (detail) showExtra(detail);
   }
-  if (member || op === 'logout') $('email').value = '';
+  if (member || op === 'logout') {
+    $('email').value = $('password').value = '';
+    $('restore').hidden = true;
+    $('remember').checked = false;
+  }
   $('points').hidden = !member?.stats;
   $('points').textContent = member?.stats?.points ?? '';
   const gain = (member?.stats?.points || 0) - old;
   if (error) notice(error);
   else if (gain > 0) notice('+' + gain + ' XPOP');
   else if (op !== 'progress') notice(({review:'Review published',rating:'Rating saved',save:'My list updated',watched:'Marked as watched'})[op]);
-  if (op === 'progress' && $('player').open) return;
-  if (op === 'logout') { navigate('account'); return; }
+  if (['progress','retryProgress'].includes(op) && $('player').open && member) return;
+  if (op === 'logout' || (previous && !member)) {
+    if ($('sheet').open) $('sheet').close();
+    if ($('player').open) $('player').close();
+    navigate('account');
+    return;
+  }
   if (detail) {
+    if (!previous && member) showExtra(detail);
     hero(detail);
     if (op === 'review' && !error && $('reviewText') && member) $('reviewText').value = member.reviews[numberOf(detail)];
     if (detail.type === 'series' && episodes.has(detail.slug)) episodeRows(episodes.get(detail.slug));
@@ -103,7 +124,8 @@ const numberOf = film => film.id.split(':')[1];
 function showExtra(film) {
   const panel = $('extra');
   panel.replaceChildren();
-  panel.hidden = !member && film.type !== 'series';
+  panel.hidden = false;
+  addDiscovery(panel,film);
   if (film.type === 'series') {
     const seasons = text('div','Loading episodes…');
     seasons.id = 'seasons';
@@ -113,6 +135,7 @@ function showExtra(film) {
   }
   if (!member) return;
   const id = numberOf(film);
+  panel.append(text('h2','Rate & review'));
   if (member.ratings) {
     const line = text('div','','actions');
     const select = text('select','');
@@ -142,11 +165,11 @@ function episodeRows(series) {
   if (!panel) return;
   panel.replaceChildren();
   if (series?.id === detail.id && !series.paid) for (const season of series.seasons) {
-    const playable = season.episodes.filter(e => e.playback);
+    const playable = season.episodes.filter(e => e.playback && e.available !== false);
     if (!playable.length) continue;
     panel.append(text('h2',season.title || 'Season ' + season.number));
     for (const ep of playable) {
-      const film = {...detail, id:detail.id+':ep:'+ep.id, title:ep.title, playback:ep.playback};
+      const film = episodeFilm(detail,ep);
       const row = text('div','','episode');
       const play = playButton(film);
       row.append(text('strong',ep.position+'. '+ep.title),play);

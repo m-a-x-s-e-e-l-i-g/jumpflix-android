@@ -14,7 +14,7 @@ try {
     $loader = Join-Path (Split-Path $manifest) 'x64/WebView2Loader.dll'
     $release = Join-Path $meta.target_directory 'release'
     Copy-Item -LiteralPath $loader -Destination $release
-    $out = New-Item -ItemType Directory -Force -Path ../build/rust-accounts
+    $out = New-Item -ItemType Directory -Force -Path ../build/rust-preview3
     $zip = Join-Path $out 'jumpflix-rust-windows-x64.zip'
     $files = @("$release/jumpflix.exe", "$release/WebView2Loader.dll", '../LICENSE',
         '../app/src/main/assets/licenses/BebasNeue-OFL.txt', 'vendor/hls-LICENSE.txt', 'README.md')
