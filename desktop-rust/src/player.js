@@ -25,6 +25,8 @@ function report(force = false) {
   p.done = complete;
 }
 function seekTo(p,seconds) {
+  seconds = Math.max(0, Math.min(seconds,p.duration || seconds));
+  if (!Number.isFinite(seconds)) return;
   if (!p.provider) { p.frame.currentTime = seconds; return; }
   const action = p.youtube ? {event:'command',func:'seekTo',args:[seconds,true]} :
     {method:'setCurrentTime',value:seconds};
@@ -44,41 +46,55 @@ function play(film,at) {
   const start = Math.floor(at ?? (position && !position.seen ? position.position : 0));
   const youtube = film.playback.kind === 'youtube';
   const provider = new URL(src).origin;
-  frame.src = src + (youtube ? '&enablejsapi=1&start='+start : '#t='+start+'s');
+  frame.src = src + (youtube ? '&controls=0&enablejsapi=1&start='+start : '&controls=0#t='+start+'s');
   playing = {film,owner:member?.profile.id,frame,provider,youtube,last:start,position:0,duration:0};
+  const p = playing;
   frame.onload = () => {
+    if (p !== playing) return;
     const post = data => frame.contentWindow.postMessage(JSON.stringify(data),provider);
-    if (youtube) post({event:'listening',id:1});
-    else for (const value of ['timeupdate','pause','ended']) post({method:'addEventListener',value});
+    if (youtube) {
+      post({event:'listening',id:1});
+      for (const event of ['onStateChange','onError']) post({event:'command',func:'addEventListener',args:[event]});
+    }
+    else for (const value of ['timeupdate','play','playing','pause','ended','volumechange','error']) post({method:'addEventListener',value});
   };
-  $('playing').textContent = film.title;
-  $('source').onclick = () => website(film);
-  $('player').append(frame);
-  if (!$('player').open) $('player').showModal();
-  $('back').focus();
+  present(p);
 }
 let hlsLibrary;
 async function playVideo(film,at) {
   const video = document.createElement('video');
-  video.controls = true;
+  video.controls = false;
+  video.playsInline = true;
+  video.onclick = togglePlay;
   video.autoplay = true;
   const position = historyFor(film);
   const start = at ?? (position && !position.seen ? position.position : 0);
   const p = playing = {film,owner:member?.profile.id,frame:video,last:start,position:0,duration:0};
-  video.onloadedmetadata = () => { if (start) video.currentTime = start; };
+  video.onloadedmetadata = () => {
+    if (p !== playing) return;
+    if (start) video.currentTime = start;
+    if (Number.isFinite(video.duration)) p.duration = video.duration;
+    paint(p);
+  };
+  video.onplaying = () => playbackState(p,true);
+  video.onvolumechange = () => { p.muted = video.muted; paint(p); };
   video.ontimeupdate = video.onpause = video.onended = () => {
-    if (p !== playing || !Number.isFinite(video.duration)) return;
+    if (p !== playing) return;
+    playbackState(p,!video.paused && !video.ended);
+    if (!Number.isFinite(video.duration)) return;
     p.position = video.currentTime;
     p.duration = video.duration;
+    paint(p);
     report(video.paused || video.ended);
     if (video.ended) ended(p);
   };
-  $('playing').textContent = film.title;
-  $('source').onclick = () => website(film);
-  $('player').append(video);
-  if (!$('player').open) $('player').showModal();
-  $('back').focus();
-  video.onerror = () => { if (p === playing) $('playing').textContent = 'Playback unavailable. Try watching on the web.'; };
+  present(p);
+  video.onerror = () => {
+    if (p !== playing) return;
+    playbackState(p,false);
+    $('playing').textContent = 'Playback unavailable. Try watching on the web.';
+    reveal();
+  };
   if (film.playback.kind === 'direct' || video.canPlayType('application/vnd.apple.mpegurl')) {
     video.src = film.playback.url;
     return;
@@ -106,18 +122,31 @@ window.addEventListener('message', event => {
   let data;
   try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
   if (!data || typeof data !== 'object') return;
-  const info = p.youtube ? data.info : data.data;
+  if (data.event === 'onError' || data.event === 'error') {
+    playbackState(p,false);
+    $('playing').textContent = 'Playback unavailable. Try watching on the web.';
+    return;
+  }
+  const info = p.youtube && data.event === 'onStateChange' ? {playerState:data.info}
+    : p.youtube ? data.info : (data.data || {});
   if (!info || typeof info !== 'object') return;
   if (Number.isFinite(info.duration)) p.duration = info.duration;
   const pos = p.youtube ? info.currentTime : info.seconds;
   if (Number.isFinite(pos)) p.position = pos;
+  if (typeof info.muted === 'boolean') p.muted = info.muted;
+  if (p.youtube ? info.playerState === 1 : ['play','playing'].includes(data.event)) playbackState(p,true);
+  if (p.youtube ? info.playerState === 2 : data.event === 'pause') playbackState(p,false);
   const finished = p.youtube ? info.playerState === 0 : data.event === 'ended';
   if (p.duration > 0 && finished) p.position = p.duration;
+  if (finished) playbackState(p,false);
+  paint(p);
   report(data.event === 'pause' || info.playerState === 2);
   if (finished) ended(p);
 });
 $('back').onclick = () => $('player').close();
 function removePlayer() {
+  clearTimeout(hideTimer);
+  scrubbing = false;
   cancelNext();
   report(true);
   playing?.hls?.destroy();

@@ -13,6 +13,8 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,7 +30,7 @@ import tv.jumpflix.AccountState
 import tv.jumpflix.xpop.XpopState
 
 @Composable
-internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0) {
+internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0, pairTv: (() -> Unit)? = null) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     var showStats by rememberSaveable(state.profile?.id, navigationVersion) { mutableStateOf(false) }
@@ -41,6 +43,15 @@ internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, St
     // Password state is intentionally neither saveable nor persisted.
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var emailForm by remember(navigationVersion, state.profile?.id) { mutableStateOf(!tv) }
+    val qrFocus = remember { FocusRequester() }
+    LaunchedEffect(navigationVersion, state.profile?.id, state.loading, state.awaitingGoogle) {
+        if (tv && pairTv != null && !emailForm && state.profile == null && !state.loading && !state.awaitingGoogle) {
+            list.scrollToItem(0)
+            withFrameNanos { }
+            qrFocus.requestFocus()
+        }
+    }
     LaunchedEffect(state.profile) { if (state.profile != null) password = "" }
     RefreshableScreen(list, state.loading || xpop.loading, if (state.profile == null) retry else refreshXpop, tv, "Refresh account", "account-refresh", Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding()) {
         LazyColumn(Modifier.fillMaxSize().testTag("account-list"), state = list, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -68,27 +79,40 @@ internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, St
                 }
                 item { AppAction("Your stats", tv, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.BarChart, enabled = !state.loading) { showStats = true } }
                 item { XpopPanel(xpop) }
-                item { Text("Watches, ratings, reviews, and XPOP sync with your account. My list and resume positions stay on this device.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                item { Text("My list, viewing history, ratings, reviews and XPOP sync with your account.", color = Muted, style = MaterialTheme.typography.bodySmall) }
                 item { AccountButton("Sign out", tv, !state.loading && !state.awaitingGoogle, signOut) }
             } else {
-                item { AppAction("Continue with Google", tv, primary = true, enabled = !state.loading && !state.awaitingGoogle, modifier = Modifier.fillMaxWidth(), action = google) }
-                item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HorizontalDivider(Modifier.weight(1f), color = Outline)
-                    Text("or sign in with email", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider(Modifier.weight(1f), color = Outline)
-                } }
-                item { OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, enabled = !state.loading && !state.awaitingGoogle, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth()) }
-                item {
-                    OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, enabled = !state.loading && !state.awaitingGoogle,
-                        shape = RoundedCornerShape(12.dp), visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = { IconButton({ showPassword = !showPassword }) { Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showPassword) "Hide password" else "Show password") } },
-                        modifier = Modifier.fillMaxWidth())
+                if (tv && pairTv != null) item {
+                    AppAction("Sign in with QR code", true, primary = true, enabled = !state.loading && !state.awaitingGoogle,
+                        modifier = Modifier.fillMaxWidth().focusRequester(qrFocus).testTag("tv-pair"), action = pairTv)
                 }
-                item { AppAction(if (state.loading) "Signing in…" else "Sign in", tv, primary = true, enabled = !state.loading && !state.awaitingGoogle, modifier = Modifier.fillMaxWidth()) { signIn(email, password) } }
-                item { Text("Passwords go directly to JUMPFLIX’s account service and are never saved in the app.", color = Muted, style = MaterialTheme.typography.bodySmall) }
-                item { Text("Forgot your password? Reset it on jumpflix.tv.", color = Muted, style = MaterialTheme.typography.bodySmall) }
-                item { AccountButton("Open JUMPFLIX account help", tv, true) { openExternal(context, "https://www.jumpflix.tv/") } }
+                item { AppAction("Continue with Google", tv, primary = !tv, enabled = !state.loading && !state.awaitingGoogle, modifier = Modifier.fillMaxWidth(), action = google) }
+                if (tv) item {
+                    AppAction(if (emailForm) "Hide email sign-in" else "Sign in with email", true, enabled = !state.loading && !state.awaitingGoogle, modifier = Modifier.fillMaxWidth()) {
+                        emailForm = !emailForm
+                        password = ""
+                        showPassword = false
+                    }
+                }
+                if (emailForm) {
+                    if (!tv) item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        HorizontalDivider(Modifier.weight(1f), color = Outline)
+                        Text("or sign in with email", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        HorizontalDivider(Modifier.weight(1f), color = Outline)
+                    } }
+                    item { OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, enabled = !state.loading && !state.awaitingGoogle, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth()) }
+                    item {
+                        OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, enabled = !state.loading && !state.awaitingGoogle,
+                            shape = RoundedCornerShape(12.dp), visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = { IconButton({ showPassword = !showPassword }) { Icon(if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showPassword) "Hide password" else "Show password") } },
+                            modifier = Modifier.fillMaxWidth())
+                    }
+                    item { AppAction(if (state.loading) "Signing in…" else "Sign in", tv, primary = true, enabled = !state.loading && !state.awaitingGoogle, modifier = Modifier.fillMaxWidth()) { signIn(email, password) } }
+                    item { Text("Passwords go directly to JUMPFLIX’s account service and are never saved in the app.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    item { Text("Forgot your password? Reset it on jumpflix.tv.", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                }
+                if (!tv) item { AccountButton("Open JUMPFLIX account help", tv, true) { openExternal(context, "https://www.jumpflix.tv/") } }
             }
             state.error?.let { message ->
                 item { Text(message, color = MaterialTheme.colorScheme.error) }

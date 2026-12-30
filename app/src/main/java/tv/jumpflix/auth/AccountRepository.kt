@@ -4,6 +4,10 @@ package tv.jumpflix.auth
 import android.content.Context
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -14,6 +18,7 @@ class AccountRepository private constructor(context: Context) {
     private val mutex = Mutex()
     private val api: AuthApi
     private val baseUrl: String
+    private val tv: TvChannel
     private var session: AuthSession? = null
     init {
         val config = JSONObject(context.assets.open("auth-config.json").bufferedReader().use { it.readText() })
@@ -21,6 +26,7 @@ class AccountRepository private constructor(context: Context) {
         require(java.net.URI(url).scheme == "https")
         baseUrl = url
         api = AuthApi(url, config.getString("publishableKey"))
+        tv = TvChannel(url, config.getString("publishableKey"))
     }
     suspend fun restore(): AccountProfile? = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -49,6 +55,41 @@ class AccountRepository private constructor(context: Context) {
             signedIn.profile
         }
     }
+    internal suspend fun signInOnTv(pair: TvPairing, ready: () -> Unit,
+        approve: suspend (AccountProfile) -> Unit): AccountProfile {
+        var candidate: AuthSession? = null
+        try {
+            val profile = withTimeout(300_000) {
+                withContext(Dispatchers.IO) { tv.requirePage() }
+                val code = tv.receive(pair, ready)
+                val verified = withContext(Dispatchers.IO) {
+                    val signedIn = api.exchangeCode(code, pair.verifier)
+                    candidate = signedIn
+                    api.verify(signedIn)
+                }
+                approve(verified)
+                verified
+            }
+            currentCoroutineContext().ensureActive()
+            return withContext(Dispatchers.IO) {
+                mutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    check(session == null && store.load() == null) { "Already signed in" }
+                    val result = checkNotNull(candidate)
+                    store.clearPending()
+                    store.save(result)
+                    session = result
+                    candidate = null
+                    profile
+                }
+            }
+        } finally {
+            candidate?.let { unused ->
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { api.signOut(unused.accessToken) } }
+            }
+        }
+    }
+
     suspend fun beginGoogle(): String = withContext(Dispatchers.IO) {
         mutex.withLock {
             var current = session ?: store.load()

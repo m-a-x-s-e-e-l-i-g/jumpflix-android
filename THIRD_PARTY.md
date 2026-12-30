@@ -45,6 +45,10 @@ analytics, update service, and credentials are not included.
 
 ## Other dependencies
 
+Android TV renders QR codes locally with [ZXing Core](https://github.com/zxing/zxing)
+3.5.3, licensed under Apache-2.0. The Apache license is included in the app assets.
+
+
 The player volume, fullscreen, fullscreen-exit, and Back vectors use Google's
 Material Design icon paths, under Apache License 2.0:
 https://github.com/google/material-design-icons . License text is retained in

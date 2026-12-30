@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/discovery.js"></script><script defer src="/player.js"></script></head>
+<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/discovery.js"></script><script defer src="/controls.js"></script><script defer src="/player.js"></script></head>
 <body>
 <header>
 <div class="brand"><img src="/popcorn.png" alt="">JUMPFLIX</div>
@@ -31,6 +31,18 @@
 <div id="matches" hidden></div>
 <h2 id="heading">Loading films…</h2><div id="grid"></div><div id="explore" hidden><div class="section-title"><h2>Explore</h2><button id="shuffle">↝ Shuffle</button></div><div id="picks" class="posters"></div></div><button hidden id="more">Show more</button></section>
 </main>
-<dialog id="player"><div><button id="back">← Back</button><strong id="playing"></strong><button id="credits">Spots &amp; songs</button><button id="source">Watch on web</button></div><aside id="nextUp" hidden><strong id="nextLabel"></strong><button class="primary" id="playNext">Play now</button><button id="cancelNext">Cancel</button></aside></dialog>
+<dialog id="player" aria-label="Video player">
+<div class="movieTop">
+<button id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+<strong id="playing"></strong><button id="credits">Spots &amp; songs</button><button id="source">Watch on web</button>
+</div>
+<div class="movieControls">
+<button id="toggle" aria-label="Play"><svg viewBox="0 0 24 24"><path class="off" d="M6 4v16l13-8z"/><path class="on" d="M7 4v16M17 4v16"/></svg></button>
+<button id="rewind" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24"><path d="M3 3v6h6M3 9a10 10 0 1 1 0 7"/><text x="6" y="17">10</text></svg></button>
+<button id="forward" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24"><path d="M21 3v6h-6m6 0a10 10 0 1 0 0 7"/><text x="6" y="17">10</text></svg></button>
+<span id="elapsed">00:00</span><input id="timeline" type="range" min="0" max="1" step="1" value="0" aria-label="Seek"><span id="total">--:--</span>
+<button id="sound" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="off" d="M16 8q4 4 0 8m3-11q6 7 0 14"/><path class="on" d="m16 9 6 6m0-6-6 6"/></svg></button>
+<button id="expand" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path class="off" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/><path class="on" d="M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4"/></svg></button>
+</div><aside id="nextUp" hidden><strong id="nextLabel"></strong><button class="primary" id="playNext">Play now</button><button id="cancelNext">Cancel</button></aside></dialog>
 <dialog id="sheet" aria-labelledby="sheetTitle"><div class="section-title"><h2 id="sheetTitle"></h2><button id="closeSheet">Close</button></div><div id="sheetBody"></div></dialog>
 </body></html>

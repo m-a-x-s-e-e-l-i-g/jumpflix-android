@@ -22,10 +22,18 @@
 ## Rust desktop preview
 
 The [small desktop client](desktop-rust/README.md) shares one codebase across
-Windows, Linux and macOS. Preview 3 includes optional persistent sign-in, XPOP,
+Windows, Linux and macOS. Preview 4 includes player controls, optional persistent sign-in, XPOP,
 private lists, viewing history, public reviews, filmmaker and athlete profiles,
 song search, timestamped credits, Explore shuffle and episode autoplay.
 See the client README for platform requirements and current limitations.
+
+## Android TV sign-in
+
+Alpha 35 adds **Account → Sign in with QR code**. Scan with a phone camera,
+check the matching code and continue with Google. Approve on the phone and
+confirm your email address on the TV with the remote. Codes expire after
+five minutes. The browser flow needs the matching `/auth/tv` route on
+www.jumpflix.tv. Email and password sign-in are still available on TV.
 
 ## What it does
 

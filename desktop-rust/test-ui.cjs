@@ -16,9 +16,18 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
       if (url.host === 'jumpflix.localhost') {
         const name = url.pathname.slice(1) || 'index.html';
         const files = {'index.html':'src/index.html','style.css':'src/style.css','app.js':'src/app.js',
-          'discovery.js':'src/discovery.js','account.js':'src/account.js','player.js':'src/player.js','kernel.svg':'src/kernel.svg',
+          'discovery.js':'src/discovery.js','account.js':'src/account.js','controls.js':'src/controls.js','player.js':'src/player.js','kernel.svg':'src/kernel.svg',
           'brand.ttf':'../app/src/main/res/font/bebas_neue.ttf','popcorn.png':'../app/src/main/res/drawable-nodpi/mascot_icon.png'};
         return files[name] ? route.fulfill({path:files[name]}) : route.abort();
+      }
+      if (url.host === 'media.example.test' && process.env.TEST_VIDEO) {
+        const bytes = fs.readFileSync(process.env.TEST_VIDEO);
+        const start = Number(route.request().headers().range?.match(/bytes=(\d+)-/)?.[1] || 0);
+        return route.fulfill({status:206,body:bytes.subarray(start),contentType:'video/webm',
+          headers:{'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+(bytes.length-1)+'/'+bytes.length}});
+      }
+      if (['www.youtube.com','player.vimeo.com'].includes(url.host)) {
+        return route.fulfill({contentType:'text/html',body:'<script>window.commands=[];onmessage=e=>commands.push(JSON.parse(e.data))</script>'});
       }
       if (route.request().resourceType() === 'image' && process.env.SCREENSHOT) return route.continue();
       return route.abort();
@@ -74,6 +83,16 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     assert.match(await page.textContent('#sheetBody'),/0:15.*Plaza/);
     await page.getByText(/0:42.*Fixturé Song/).click();
     assert.match(await page.getAttribute('iframe','src'),/start=42/);
+    assert.match(await page.getAttribute('iframe','src'),/controls=0/);
+    await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{source:playing.frame.contentWindow,
+      origin:'https://www.youtube.com',data:{event:'infoDelivery',info:{duration:100,currentTime:42,playerState:1}}})));
+    assert.equal(await page.textContent('#elapsed'),'00:42');
+    await page.click('#toggle');
+    await page.click('#sound');
+    await page.click('#forward');
+    const yt=page.frames().find(f=>f.url().includes('youtube.com'));
+    await yt.waitForFunction(()=>commands.some(c=>c.func==='seekTo' && c.args[0]===52));
+    assert.deepEqual(await yt.evaluate(()=>commands.filter(c=>c.func && c.func!=='addEventListener').map(c=>c.func)),['pauseVideo','mute','seekTo']);
     await page.click('#credits');
     await page.getByText(/Plaza/).click();
     assert.equal(await page.locator('#player').isVisible(),true);
@@ -186,6 +205,9 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     assert.match(await page.getAttribute('iframe','src'),/#t=100s/);
     await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{source:playing.frame.contentWindow,
       origin:'https://player.vimeo.com',data:{event:'timeupdate',data:{duration:200,seconds:170}}})));
+    assert.match(await page.getAttribute('iframe','src'),/controls=0/);
+    await page.click('#rewind');
+    await page.frames().find(f=>f.url().includes('vimeo.com')).waitForFunction(()=>commands.some(c=>c.method==='setCurrentTime' && c.value===160));
     assert.equal((await sent()).media,episodeId);
     assert.equal((await sent()).owner,'other');
     assert.deepEqual(errors,[]);
@@ -222,6 +244,36 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     await page.locator('#seasons .primary').first().click();
     await endEpisode();
     assert.equal(await page.isVisible('#nextUp'),false);
+    await page.click('#back');
+    if (process.env.TEST_VIDEO) {
+      await page.waitForFunction(()=>!playing);
+      await page.evaluate(()=>play({type:'movie',title:'Playback check',id:'movie:99001',playback:{kind:'direct',url:'https://media.example.test/test.webm'}}));
+      await page.waitForFunction(()=>playing.running && playing.position>0 && playing.duration>20);
+      assert.equal(await page.evaluate(()=>playing.frame.controls),false);
+      await page.waitForFunction(()=>$('player').classList.contains('quiet'));
+      await page.mouse.move(220,320);
+      await page.waitForFunction(()=>!$('player').classList.contains('quiet'));
+      await page.keyboard.press('Space');
+      await page.waitForFunction(()=>playing.frame.paused);
+      await page.keyboard.press('m');
+      assert.equal(await page.evaluate(()=>playing.frame.muted),true);
+      await page.click('#forward');
+      await page.waitForFunction(()=>playing.position>10);
+      await page.locator('#timeline').focus();
+      await page.keyboard.press('Home');
+      await page.waitForFunction(()=>playing.position<1);
+      await page.click('#expand');
+      assert.equal(await page.evaluate(()=>window.sent),'fullscreen');
+      await page.evaluate(()=>setFullscreen(true));
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(()=>window.sent),'exitfull');
+      assert.equal(await page.isVisible('#player'),true);
+      await page.evaluate(()=>setFullscreen(false));
+      await page.screenshot({path:'target/controls.png'});
+      await page.keyboard.press('Escape');
+      assert.equal(await page.isVisible('#player'),false);
+      console.log('Passed local WebM playback, seek, mute, pause, auto-hide, fullscreen and Escape');
+    }
     await page.reload();
     assert.equal(await page.inputValue('#delay'),'0');
     await page.evaluate(()=>connectAccount('fixture'));

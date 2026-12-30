@@ -213,7 +213,12 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                         }
                         Destination.Search -> Search(state, people, queryState, peopleModeState, television, ::selectFilm, ::openProfile, model::refreshMusic, watchedFilms)
                         Destination.Library -> Library(state, television, watchedFilms, account.profile != null, ::selectFilm)
-                        Destination.Account -> AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount, model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop, navigationVersion = accountNavigationVersion)
+                        Destination.Account -> {
+                            if (television) TvPairingDialog(model)
+                            AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount,
+                                model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop,
+                                navigationVersion = accountNavigationVersion, pairTv = model::startPairing)
+                        }
                         Destination.Settings -> Settings(state, television, model::refresh)
                     }
                     xpop.reward?.takeIf { xpop.ownerId == account.profile?.id }?.let { XpopNotice(it, Modifier.align(Alignment.TopCenter).padding(16.dp)) }

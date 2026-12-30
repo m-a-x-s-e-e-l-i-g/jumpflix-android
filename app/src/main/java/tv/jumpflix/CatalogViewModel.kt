@@ -5,6 +5,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import tv.jumpflix.auth.TvPairing
+import tv.jumpflix.auth.PairingUnavailable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -17,6 +22,8 @@ import tv.jumpflix.auth.AccountRepository
 import tv.jumpflix.auth.AuthFailure
 import tv.jumpflix.auth.GoogleOAuth
 import tv.jumpflix.xpop.*
+
+internal class TvSignIn(val pair: TvPairing? = null, val account: AccountProfile? = null, val error: String? = null)
 
 data class AccountState(val profile: AccountProfile? = null, val loading: Boolean = false, val error: String? = null,
     val googleUrl: String? = null, val awaitingGoogle: Boolean = false, val oauthResult: Int = 0)
@@ -142,6 +149,54 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private val pairingMutable = MutableStateFlow<TvSignIn?>(null)
+    internal val pairing = pairingMutable.asStateFlow()
+    private var pairingJob: Job? = null
+    private var confirmation: CompletableDeferred<Unit>? = null
+
+    fun startPairing() {
+        val state = accountMutable.value
+        if (state.loading || state.awaitingGoogle || state.profile != null || pairingJob?.isActive == true) return
+        val pair = TvPairing()
+        val accepted = CompletableDeferred<Unit>()
+        confirmation = accepted
+        pairingMutable.value = TvSignIn()
+        pairingJob = viewModelScope.launch {
+            try {
+                val profile = accounts.signInOnTv(pair, { pairingMutable.value = TvSignIn(pair) }) { user ->
+                    pairingMutable.value = TvSignIn(account = user)
+                    accepted.await()
+                }
+                accountMutable.value = AccountState(profile = profile)
+                pairingMutable.value = null
+                accountReady(profile)
+            } catch (_: PairingUnavailable) {
+                pairingMutable.value = TvSignIn(error = "QR sign-in is unavailable. Use Google or email on your TV, or try again later.")
+            } catch (_: TimeoutCancellationException) {
+                pairingMutable.value = TvSignIn(error = "The QR code expired or could not connect. Try a new code.")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                accountMutable.update { it.copy(loading = false) }
+                pairingMutable.value = TvSignIn(error = "TV sign-in could not finish. Check your connection or use another sign-in method.")
+            }
+        }
+    }
+
+    fun confirmPairing() {
+        if (pairingMutable.value?.account != null && confirmation?.complete(Unit) == true) {
+            pairingMutable.value = null
+            accountMutable.value = AccountState(loading = true)
+        }
+    }
+
+    fun cancelPairing() {
+        if (confirmation?.isCompleted == true && pairingJob?.isActive == true) return
+        pairingJob?.cancel()
+        pairingJob = null
+        confirmation = null
+        pairingMutable.value = null
+    }
+
     fun restoreAccount() {
         if (accountMutable.value.loading || accountMutable.value.awaitingGoogle) return
         val generation = ++authGeneration
@@ -203,7 +258,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     }
     fun handleGoogleReturn(value: String?) {
         val uri = value?.let { runCatching { java.net.URI(it) }.getOrNull() } ?: return
-        if (!GoogleOAuth.isReturnLink(uri)) return
+        if (!GoogleOAuth.isReturnLink(uri) || pairingMutable.value != null) return
         val generation = ++authGeneration
         accountMutable.update { it.copy(loading = true, googleUrl = null, awaitingGoogle = false, error = null, oauthResult = it.oauthResult + 1) }
         viewModelScope.launch {

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 cd "$(dirname "$0")"
-out="${JUMPFLIX_OUT:-../build/rust-preview3}"
+out="${JUMPFLIX_OUT:-../build/rust-preview4}"
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

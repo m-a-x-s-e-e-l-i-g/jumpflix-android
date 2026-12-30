@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "jumpflix"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "base64 0.22.1",
  "dirs",

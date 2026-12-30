@@ -187,6 +187,7 @@ $('more').onclick = () => {
 };
 document.addEventListener('keydown', e => {
   if (e.key === 'F11') { e.preventDefault(); send('fullscreen'); return; }
+  if (playerKey(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     if ($('sheet').open) $('sheet').close();

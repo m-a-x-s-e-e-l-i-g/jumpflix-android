@@ -126,6 +126,7 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
                 "/" => ("text/html; charset=utf-8",include_bytes!("index.html")),
                 "/account.js" => ("text/javascript; charset=utf-8",include_bytes!("account.js")),
                 "/discovery.js" => ("text/javascript; charset=utf-8",include_bytes!("discovery.js")),
+                "/controls.js" => ("text/javascript; charset=utf-8",include_bytes!("controls.js")),
                 "/player.js" => ("text/javascript; charset=utf-8",include_bytes!("player.js")),
                 "/kernel.svg" => ("image/svg+xml",include_bytes!("kernel.svg")),
                 "/app.js" => ("text/javascript; charset=utf-8",include_bytes!("app.js")),
@@ -225,9 +226,14 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
                     .fullscreen()
                     .is_none()
                     .then_some(Fullscreen::Borderless(None));
+                let enabled = mode.is_some();
                 window.set_fullscreen(mode);
+                let _ = web.evaluate_script(&format!("setFullscreen({enabled})"));
             }
-            Event::UserEvent(Message::ExitFull) => window.set_fullscreen(None),
+            Event::UserEvent(Message::ExitFull) => {
+                window.set_fullscreen(None);
+                let _ = web.evaluate_script("setFullscreen(false)");
+            }
             Event::UserEvent(Message::Ready) => {
                 let _ = web.evaluate_script(&format!("connectAccount('{key}',{probe})"));
                 if !launched {
