@@ -100,6 +100,12 @@ for common codecs. A Secret Service keyring is needed to remember sign-in.
 The app has an ad hoc signature and lacks Apple notarization. macOS may
 block it. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-gb/102445).
 
+## Code signing policy
+
+Every release download has a matching Sigstore signature. See the
+[verification guide](docs/SIGNING.md) for Cosign commands, Android certificate
+fingerprints and upgrade compatibility.
+
 ## Playback and account notes
 
 - Android uses Media3 for direct/HLS streams. The Android app also plays YouTube and Vimeo

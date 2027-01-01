@@ -7,3 +7,7 @@ local.properties
 *.keystore
 captures/
 artifacts/
+*.p12
+*.pfx
+*.dpapi
+*.key
