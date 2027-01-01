@@ -4,10 +4,11 @@
 
 <h1 align="center">JUMPFLIX Apps</h1>
 
-<p align="center">Parkour cinema for the big screen. Android TV first, Android phones, and desktop previews in Rust and Compose Multiplatform.</p>
+<p align="center">Parkour cinema for the big screen. Android TV, Android phones and a compact Rust app for Windows, Linux and macOS.</p>
 
 <p align="center">
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/android.yml"><img src="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/android.yml/badge.svg" alt="Android build"></a>
+  <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/rust-desktop.yml"><img src="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/actions/workflows/rust-desktop.yml/badge.svg" alt="Rust desktop build"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0 or newer">
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases"><img src="https://img.shields.io/badge/status-alpha-E63B28" alt="Alpha"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0-only"></a>
@@ -15,15 +16,15 @@
 
 <p align="center">
   <a href="https://www.jumpflix.tv">Website</a> ·
-  <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases">Download alpha</a> ·
+  <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/tag/v0.1.0-alpha36">Download Alpha 36</a> ·
   <a href="https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/issues">Report an issue</a>
 </p>
 
-## Rust desktop preview
+## Alpha 36 · Rust desktop
 
 The [small desktop client](desktop-rust/README.md) shares one codebase across
 Windows, Linux and macOS. Preview 5 includes player controls, optional persistent sign-in, XPOP,
-private lists, viewing history, public reviews, filmmaker and athlete profiles,
+public and private lists, viewing history, public reviews, filmmaker and athlete profiles,
 song search, timestamped credits, Explore shuffle and episode autoplay.
 See the client README for platform requirements and current limitations.
 
@@ -37,14 +38,6 @@ private. Use **Lists** on a film or series to add or remove it. The bookmark
 still uses the separate private **My list**. Profile and list changes need
 an internet connection and are shared with jumpflix.tv.
 
-## Android TV sign-in
-
-Alpha 35 adds **Account → Sign in with QR code**. Scan with a phone camera,
-check the matching code and continue with Google. Approve on the phone and
-confirm your email address on the TV with the remote. Codes expire after
-five minutes. The browser flow needs the matching `/auth/tv` route on
-www.jumpflix.tv. Email and password sign-in are still available on TV.
-
 ## What it does
 
 - Browse parkour films, documentaries, and series with portrait posters and daily featured picks.
@@ -56,38 +49,6 @@ www.jumpflix.tv. Email and password sign-in are still available on TV.
 
 One APK supports both phone and TV layouts. Android TV remains the main target.
 Built with Kotlin, Compose Multiplatform, and Android Media3.
-
-The Compose desktop preview targets **Windows, Linux and macOS**, with fullscreen browsing,
-arrow-key navigation, portrait posters, search and film/episode details. Current
-desktop source opens the JUMPFLIX website player inside the app, with a local player
-as a fallback. Desktop sign-in lasts for the current app session and includes
-XPOP totals, My list, Continue watching and watched badges. Daily picks skip watched films.
-Google sign-in appears when the website supports desktop callbacks.
-
-The Alpha 31 desktop source adds song and soundtrack artist search. Choose
-**People** in Search or select a creator or athlete on a title to explore their
-filmography. Open **Reviews** to read public reviews as a guest. Sign in and
-choose **Rate & review** to give a score out of 10 or post and edit a public review.
-
-In the Alpha 32 desktop source, open **Spots & songs** during a film or **Spots**
-during an episode. Choose a timestamp to jump there, or press Escape to close
-the panel. Under **Account → Your stats**, explore your viewing progress, ratings,
-reviews and contributions. Android TV now focuses the active season when you
-select **Episodes**.
-
-In the Alpha 34 source, open **Settings → Autoplay next episode** to choose
-**Off**, **5s**, **8s** (default) or **15s**. Each device remembers its own choice,
-including when signed out. The timer starts only after the episode finishes
-and a playable successor is available. Choose **Play now** to skip the wait
-or **Cancel** to stay here. Back on Android and Escape on desktop also cancel
-the countdown. At the end of the series playback stops.
-
-On Android TV, open a poster on Home and press Back from the details to
-return to that poster, even after shuffling Explore.
-
-During fullscreen playback on desktop, move the pointer to the top edge or
-press an arrow key to reveal the toolbar. Escape leaves fullscreen before
-closing playback. F11 toggles fullscreen.
 
 ## A look inside
 
@@ -101,62 +62,53 @@ closing playback. F11 toggles fullscreen.
 
 ## Install
 
-**[0.1.0-alpha27 — first multiplatform alpha](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/tag/v0.1.0-alpha27)**
+**[Alpha 36](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/tag/v0.1.0-alpha36)**
+
+Android phones and Android TV share one APK. The compact Rust desktop client
+uses your operating system’s web engine. Extract the entire desktop archive
+to a new folder. You can keep an earlier desktop preview in its own folder.
 
 | Platform | Download |
 | --- | --- |
-| Android phone / Android TV, Android 8.0+ | [APK](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha27/jumpflix-android.apk) |
-| Windows, x86-64 | [Portable ZIP](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha27/jumpflix-windows-x64.zip) |
-| Linux desktop, x86-64 | [tar.gz](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha27/jumpflix-linux-x64.tar.gz) |
-| macOS, Apple Silicon (M-series) | [tar.gz](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha27/jumpflix-macos-arm64.tar.gz) |
+| Android phone and Android TV · Android 8.0+ | [APK](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/jumpflix-android.apk) |
+| Windows · x64 | [Portable ZIP](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/jumpflix-windows-x64.zip) |
+| Linux desktop · x86-64 | [tar.gz](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/jumpflix-linux-x64.tar.gz) |
+| macOS · Apple Silicon and Intel | [Universal ZIP](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/jumpflix-macos-universal.zip) |
 
-Desktop downloads include their Java runtime. Extract the **entire** archive;
-keep the runtime and app folders with the launcher. These are portable apps,
-not system installers. Intel Mac and ARM Linux/Windows binaries are not included.
+[Installation guide](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/INSTALL.md) · [SHA-256 checksums](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases/download/v0.1.0-alpha36/SHA256SUMS.txt)
 
-**Windows:** extract the ZIP, open `Jumpflix`, then run `Jumpflix.exe`.
+**Android and Android TV** — Open the APK on your device or install it over
+ADB with `adb install -r jumpflix-android.apk`. The release APK uses the same
+debug signing certificate as Alpha 27, so you can update in place. A separate
+CI or development APK may have a different signature.
 
-**Linux:** extract the archive, then run `./Jumpflix/bin/Jumpflix` from the extracted
-directory. A graphical desktop is required; no administrator install is needed.
+For TV sign-in, choose **Account → Sign in with QR code**. Scan the code on
+your own TV, match the code on your phone, continue with Google, then approve
+on the phone and confirm the email on the TV. Codes expire in five minutes.
+You can also use email and password.
 
-**macOS:** extract the archive and open `Jumpflix.app` (or move it to Applications).
-This alpha has no Developer ID signature or Apple notarization; see
-[Apple's guidance for opening downloaded apps](https://support.apple.com/en-gb/102445).
-Windows may also show an unsigned-app warning.
+**Windows** — Extract the ZIP and open `jumpflix.exe`. Keep `WebView2Loader.dll`
+beside it. Microsoft Edge WebView2 Runtime is required. Windows may show
+a warning because the executable is unsigned.
 
-**Android / Android TV:**
+**Linux** — Extract the archive and run `./Jumpflix/jumpflix` in a graphical
+desktop session. Install WebKitGTK 4.1, GTK 3, OpenSSL 3 and D-Bus. On
+Ubuntu, install `libwebkit2gtk-4.1-0`, `xdg-utils` and `gstreamer1.0-libav`
+for common codecs. A Secret Service keyring is needed to remember sign-in.
 
-1. Download **jumpflix-android.apk** from [Releases](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/releases).
-2. Open the APK on your Android phone and allow installation from that source when Android asks.
-3. Open JUMPFLIX. Browse as a guest, or sign in with your existing account.
-
-For Android TV or a phone connected over ADB:
-
-```sh
-adb install -r jumpflix-android.apk
-```
-
-**Android 8.0+ required.** This is an alpha distributed as a debug-signed APK.
-It uses the same signing identity as the earlier Android alpha, so it can update
-that installation without clearing its local data. CI debug APKs can use a
-different signing identity; use the release APK for consistent updates.
-Phone playback has been tested on a Nothing A063 running Android 15. Android TV
-has been tested in an emulator; physical TV testing is still needed.
-
-The downloadable alpha27 desktop builds open playback in your browser. Windows
-has been manually checked. Linux and macOS have passed build and automated UI
-checks in CI, with manual hardware testing pending.
-Checksums and a standalone installation guide are included with the release.
+**macOS** — Extract the ZIP and open `Jumpflix.app` or move it to Applications.
+The app has an ad hoc signature and lacks Apple notarization. macOS may
+block it. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-gb/102445).
 
 ## Playback and account notes
 
-- Android uses Media3 for direct/HLS streams. Alpha 28 also plays YouTube and Vimeo
+- Android uses Media3 for direct/HLS streams. The Android app also plays YouTube and Vimeo
   inside the TV app using the same official embeds as phones. Choose **Provider**
   if your TV lacks WebView support or a provider restricts playback.
 - Sign in with the same account on your phone, TV and desktop.
   Bookmark a title to create a private **My list** on your website profile.
   Use **Continue watching** to resume films and episodes on another device.
-- In the Alpha 30 source, open a series and use **Resume** or **Next episode**
+- Open a series and use **Resume** or **Next episode**
   to play the suggested season and episode. You can still pick any available
   episode yourself. Signed-in desktop viewers can mark films and individual
   episodes watched using the check mark.
@@ -189,7 +141,11 @@ Run the local checks:
 node --test scripts/test-player-bridge.mjs
 ```
 
-Run the desktop TV preview with JDK 17:
+For the released Rust client, see the [desktop build instructions](desktop-rust/README.md#development).
+
+### Optional Compose desktop preview
+
+Run the Compose preview with JDK 17:
 
 ```sh
 ./gradlew :desktop:run
