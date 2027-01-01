@@ -110,3 +110,16 @@ article span{font-size:14px;color:#afa3a1;margin-left:10px}
 .autoplay{justify-content:flex-end;color:#c4bbb7}
 #nextUp{position:absolute;bottom:12%;right:4%;z-index:2;max-width:92%;background:#191515f7;border:1px solid #635753;border-radius:16px;padding:20px}
 #nextUp button{white-space:nowrap}
+
+#sheet .member-field{display:flex;align-items:center;gap:12px;margin:18px 0}
+#sheet .member-field input:not([type=checkbox]),#sheet .member-field textarea{flex:1;min-width:0;padding:12px}
+#sheet .member-field input[type=checkbox]{width:22px;height:22px;accent-color:#e63b28}
+#sheet .section-title{z-index:1;overflow-wrap:anywhere}
+#sheet .actions .entry{flex:1;min-width:0;text-align:left}
+#sheet .metrics{grid-template-columns:repeat(auto-fit,minmax(106px,1fr))}
+#sheet button+button{margin-left:8px}
+#sheet button.entry{margin:10px 0 0;text-align:left;width:100%}
+#community,#namedLists{margin:12px 0}
+#sheet .trend{display:flex;align-items:end;gap:4px;height:60px}
+#sheet .trend span{background:#e63b28;border-radius:4px;flex:1}
+#sheet .trend span:hover{background:#ff8879}

@@ -17,8 +17,8 @@ android {
         applicationId = "tv.jumpflix.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.1.0-alpha35"
+        versionCode = 36
+        versionName = "0.1.0-alpha36"
         buildConfigField("String", "CATALOG_BASE_URL", "\"$catalogBaseUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

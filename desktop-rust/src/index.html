@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/discovery.js"></script><script defer src="/controls.js"></script><script defer src="/player.js"></script></head>
+<title>JUMPFLIX</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><script defer src="/account.js"></script><script defer src="/discovery.js"></script><script defer src="/community.js"></script><script defer src="/controls.js"></script><script defer src="/player.js"></script></head>
 <body>
 <header>
 <div class="brand"><img src="/popcorn.png" alt="">JUMPFLIX</div>
@@ -23,13 +23,14 @@
 <button id="restore" type="button" hidden>Retry saved sign-in</button>
 </form>
 <div id="member"></div>
+<button id="community">Community stats</button>
 <button id="cancel" hidden>Cancel Google sign-in</button>
 </section>
 <div id="notice" role="status" hidden></div><section id="hero" hidden></section>
 <section hidden id="extra"></section><section id="continuing" hidden></section>
 <section id="browse"><input type="search" id="query" placeholder="Search films, people, songs and artists" aria-label="Search films, people, songs and artists" hidden>
 <div id="matches" hidden></div>
-<h2 id="heading">Loading films…</h2><div id="grid"></div><div id="explore" hidden><div class="section-title"><h2>Explore</h2><button id="shuffle">↝ Shuffle</button></div><div id="picks" class="posters"></div></div><button hidden id="more">Show more</button></section>
+<button id="namedLists" hidden>Your lists</button><h2 id="heading">Loading films…</h2><div id="grid"></div><div id="explore" hidden><div class="section-title"><h2>Explore</h2><button id="shuffle">↝ Shuffle</button></div><div id="picks" class="posters"></div></div><button hidden id="more">Show more</button></section>
 </main>
 <dialog id="player" aria-label="Video player">
 <div class="movieTop">

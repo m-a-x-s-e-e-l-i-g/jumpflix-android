@@ -315,7 +315,52 @@ impl Account {
         Ok(())
     }
 
+    fn community(&mut self, api: &Api, cmd: &Value) -> Result<Value> {
+        const PATH: &str = "/api/mobile/v1/community";
+        let target = cmd["target"].as_str().ok_or(SERVICE)?;
+        let change = &cmd["change"];
+        if target != "me" {
+            if !change.is_null()
+                || (!target.is_empty()
+                    && (target.len() != 36
+                        || !target.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')))
+            {
+                return Err(SERVICE);
+            }
+            let path = if target.is_empty() {
+                PATH.into()
+            } else {
+                format!("{PATH}?id={target}")
+            };
+            return api.request(None, "GET", &path, Value::Null, "");
+        }
+        let owner = self.user.as_ref().ok_or(EXPIRED)?;
+        if cmd["owner"] != owner.owner {
+            return Err(EXPIRED);
+        }
+        self.renew(api)?;
+        let user = self.user.as_ref().ok_or(EXPIRED)?;
+        if !change.is_null() {
+            api.request(Some(user), "POST", PATH, change.clone(), "")?;
+        }
+        let loaded = api.request(Some(user), "GET", &format!("{PATH}?id=me"), Value::Null, "");
+        if loaded.is_err() && !change.is_null() {
+            return Err("Saved. Reopen this screen to refresh.");
+        }
+        let data = loaded?;
+        if data["id"] != user.owner {
+            return Err(EXPIRED);
+        }
+        Ok(data)
+    }
+
     pub fn handle(&mut self, api: &Api, command: Value, cancel: &AtomicBool) -> Value {
+        if command["op"] == "community" {
+            let result = self.community(api, &command);
+            return json!({"op":"community","request":command["request"].as_u64(),
+                "data":result.as_ref().ok(),"error":result.as_ref().err(),
+                "expired":command["target"]=="me" && self.user.is_none()});
+        }
         let error = self.execute(api, &command, cancel).err();
         // Never echo credentials, the original command, or HTTP error bodies.
         json!({

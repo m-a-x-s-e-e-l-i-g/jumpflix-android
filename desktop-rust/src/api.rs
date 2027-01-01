@@ -15,6 +15,7 @@ pub const IGNORE: &str = "resolution=ignore-duplicates,return=minimal";
 
 pub struct Api {
     pub origin: String,
+    pub(crate) site: String,
     pub(crate) key: String,
     pub agent: ureq::Agent,
 }
@@ -35,6 +36,7 @@ impl Api {
         assert!(origin.starts_with("https://"));
         Self {
             origin: origin.to_owned(),
+            site: "https://www.jumpflix.tv".to_owned(),
             key: config["publishableKey"].as_str().unwrap().to_owned(),
             agent: ureq::Agent::config_builder()
                 .max_redirects(0)
@@ -59,11 +61,15 @@ impl Api {
         body: Value,
         prefer: &str,
     ) -> Result<Value> {
+        let community = path.starts_with("/api/mobile/v1/community");
+        let origin = if community { &self.site } else { &self.origin };
         let mut req = Request::builder()
             .method(method)
-            .uri(format!("{}{path}", self.origin))
-            .header("apikey", &self.key)
+            .uri(format!("{origin}{path}"))
             .header("Accept", "application/json");
+        if !community {
+            req = req.header("apikey", &self.key);
+        }
         if let Some(session) = user {
             req = req.header("Authorization", format!("Bearer {}", session.token));
         }
@@ -90,6 +96,8 @@ impl Api {
         if !status.is_success() {
             let error: Value = serde_json::from_slice(&bytes).unwrap_or_default();
             return Err(match (status.as_u16(), error["error_code"].as_str()) {
+                (400, _) if community => "Check the name, Instagram handle or YouTube channel.",
+                (409, _) if community => "Could not change the list. Reopen it and try again.",
                 (429, _) => "Too many requests. Please wait a moment.",
                 (_, Some("email_not_confirmed")) => "Confirm your email before signing in.",
                 (_, Some("identity_already_exists")) => {

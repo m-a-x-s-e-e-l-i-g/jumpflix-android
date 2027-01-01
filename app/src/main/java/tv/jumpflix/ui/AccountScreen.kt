@@ -30,7 +30,7 @@ import tv.jumpflix.AccountState
 import tv.jumpflix.xpop.XpopState
 
 @Composable
-internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0, pairTv: (() -> Unit)? = null) {
+internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, String) -> Unit, signOut: () -> Unit, retry: () -> Unit, google: () -> Unit, cancelGoogle: () -> Unit, xpop: XpopState = XpopState(), refreshXpop: () -> Unit = {}, navigationVersion: Int = 0, pairTv: (() -> Unit)? = null, community: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     var showStats by rememberSaveable(state.profile?.id, navigationVersion) { mutableStateOf(false) }
@@ -77,6 +77,7 @@ internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, St
                     item { Text("Connect Google to sign in to this same JUMPFLIX account next time.", color = Muted) }
                     item { AccountButton("Connect Google account", tv, !state.loading && !state.awaitingGoogle, google) }
                 }
+                if (community != null) item { AppAction("Profile & lists", tv) { community("me") } }
                 item { AppAction("Your stats", tv, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.BarChart, enabled = !state.loading) { showStats = true } }
                 item { XpopPanel(xpop) }
                 item { Text("My list, viewing history, ratings, reviews and XPOP sync with your account.", color = Muted, style = MaterialTheme.typography.bodySmall) }
@@ -114,6 +115,7 @@ internal fun AccountScreen(state: AccountState, tv: Boolean, signIn: (String, St
                 }
                 if (!tv) item { AccountButton("Open JUMPFLIX account help", tv, true) { openExternal(context, "https://www.jumpflix.tv/") } }
             }
+            if (community != null) item { AppAction("Community stats", tv) { community("") } }
             state.error?.let { message ->
                 item { Text(message, color = MaterialTheme.colorScheme.error) }
                 if (profile == null) item { AccountButton("Retry saved session", tv, !state.loading, retry) }

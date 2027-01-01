@@ -38,5 +38,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: jumpflix-rust-${{ runner.os }}
-          path: build/rust-accounts/
+          path: build/rust-preview5/
           if-no-files-found: error

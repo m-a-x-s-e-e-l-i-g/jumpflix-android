@@ -74,6 +74,7 @@ function hero(film) {
     actions.append(playButton(film));
   }
   actions.append(saveButton(film));
+  if (member && detail) actions.append(button('Lists',()=>community('me',film)));
   if (detail && member && film.type === 'movie') actions.append(watchedButton(film));
   panel.append(poster(film,'backdrop'), poster(film,'cover'),
     text('small', detail ? film.type.toUpperCase() : 'FEATURED FILM'),
@@ -147,6 +148,7 @@ function render() {
   $('browse').hidden = screen === 'account';
   $('continuing').hidden = true;
   $('hero').hidden = screen === 'account';
+  $('namedLists').hidden = screen !== 'list' || !member;
   $('query').hidden = screen !== 'search';
   nav.forEach(id => $(id).setAttribute('aria-current',String(screen === id)));
   if (screen === 'account') { showProfile(); return; }

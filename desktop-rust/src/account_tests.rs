@@ -21,6 +21,7 @@ fn server() -> (Api, Arc<Mutex<Fixture>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut api = Api::new();
     api.origin = format!("http://{}", listener.local_addr().unwrap());
+    api.site = api.origin.clone();
     api.key = "fixture".into();
     let state = Arc::new(Mutex::new(Fixture::default()));
     let record = Arc::downgrade(&state);
@@ -82,6 +83,16 @@ fn server() -> (Api, Arc<Mutex<Fixture>>) {
                 continue;
             }
             let result = match table {
+                "/api/mobile/v1/community" => {
+                    assert!(!headers.contains("apikey:"));
+                    if path.ends_with("?id=me") || first.starts_with("POST") {
+                        assert!(headers.contains("authorization: bearer test-token"));
+                        json!({"id":"fixture","lists":[]})
+                    } else {
+                        assert!(!headers.contains("authorization:"));
+                        json!({"leaders":[]})
+                    }
+                }
                 "/rest/v1/video_songs" => {
                     json!([{"id":1,"video_id":9,"song":{"title":"Night","artist":"Alex"},"start_offset_seconds":34}])
                 }
@@ -296,4 +307,37 @@ fn retry_progress_after_an_offline_token_refresh() {
     );
     assert_eq!(reply["pending"], false);
     assert_eq!(reply["account"]["history"]["movie:9"]["position"], 55);
+}
+
+#[test]
+fn community_keeps_owner_and_public_access_separate() {
+    let (api, fixture) = server();
+    let mut account = Account::default();
+    let cancel = AtomicBool::new(false);
+    let mut call = |c| account.handle(&api, c, &cancel);
+    assert!(call(json!({"op":"community","target":"me"}))["expired"] == true);
+    call(json!({"op":"login","email":"a@example.test","password":"fixture-password"}));
+    let public = call(json!({"op":"community","target":"","request":1}));
+    assert!(public["data"]["leaders"].is_array());
+    assert!(public.get("account").is_none());
+    for (owner, target) in [("other", "me"), ("fixture", ""), ("fixture", "?id=me")] {
+        assert!(call(
+            json!({"op":"community","target":target,"owner":owner,"change":{"action":"delete"}})
+        )["error"]
+            .is_string());
+    }
+    let edited = call(
+        json!({"op":"community","target":"me","owner":"fixture","change":{"action":"create","title":"Trips"}}),
+    );
+    assert_eq!(edited["data"]["id"], "fixture");
+    assert_eq!(
+        fixture
+            .lock()
+            .unwrap()
+            .writes
+            .iter()
+            .filter(|(p, _, _)| p.contains("/community"))
+            .count(),
+        1
+    );
 }

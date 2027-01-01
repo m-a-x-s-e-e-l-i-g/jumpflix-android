@@ -22,10 +22,20 @@
 ## Rust desktop preview
 
 The [small desktop client](desktop-rust/README.md) shares one codebase across
-Windows, Linux and macOS. Preview 4 includes player controls, optional persistent sign-in, XPOP,
+Windows, Linux and macOS. Preview 5 includes player controls, optional persistent sign-in, XPOP,
 private lists, viewing history, public reviews, filmmaker and athlete profiles,
 song search, timestamped credits, Explore shuffle and episode autoplay.
 See the client README for platform requirements and current limitations.
+
+## Profiles, lists and community stats
+
+Open **Account → Community stats** to see daily activity, the most watched
+titles and the XPOP leaderboard. Select a contributor to see their public
+profile and lists. Sign in and open **Account → Profile & lists** to edit
+your public bio, Instagram handle and YouTube channel. New lists start
+private. Use **Lists** on a film or series to add or remove it. The bookmark
+still uses the separate private **My list**. Profile and list changes need
+an internet connection and are shared with jumpflix.tv.
 
 ## Android TV sign-in
 

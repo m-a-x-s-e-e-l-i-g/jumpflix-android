@@ -55,6 +55,7 @@ function onAccount(reply) {
     $('cancel').hidden = true;
     $('signin').querySelectorAll('button').forEach(b => b.disabled = false);
   }
+  if (op === 'community') return communityReply(reply);
   if (op === 'resumeSession') {
     if (probeAccount) send('probe:account-bridge-ready');
     $('restore').hidden = !!account || !error;
@@ -235,10 +236,11 @@ function showProfile() {
   $('signin').hidden = !!member;
   const panel = $('member');
   panel.replaceChildren();
+  panel.before($('community'));
   if (!member) return;
   const {profile,stats,ratings,reviews} = member;
   const actions = text('div','','actions');
-  actions.append(button('Sync account',()=>command('refresh')),button('Sign out',()=>command('logout')));
+  actions.append(button('Profile & lists',()=>community('me')),button('Sync account',()=>command('refresh')),button('Sign out',()=>command('logout')));
   if (profile.google) actions.append(text('span','Google connected'));
   else if (google) actions.append(button('Connect Google account',()=>command('link')));
   panel.append(text('small','YOUR ACCOUNT'),text('h1',profile.name),text('p',profile.email),actions);

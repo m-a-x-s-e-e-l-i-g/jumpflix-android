@@ -125,6 +125,7 @@ pub fn launch(dir: PathBuf, probe: bool, start: Instant) -> Result<(), Box<dyn s
             let (kind, content): (&str,&[u8]) = match req.uri().path() {
                 "/" => ("text/html; charset=utf-8",include_bytes!("index.html")),
                 "/account.js" => ("text/javascript; charset=utf-8",include_bytes!("account.js")),
+                "/community.js" => ("text/javascript; charset=utf-8",include_bytes!("community.js")),
                 "/discovery.js" => ("text/javascript; charset=utf-8",include_bytes!("discovery.js")),
                 "/controls.js" => ("text/javascript; charset=utf-8",include_bytes!("controls.js")),
                 "/player.js" => ("text/javascript; charset=utf-8",include_bytes!("player.js")),

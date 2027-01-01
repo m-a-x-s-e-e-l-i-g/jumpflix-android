@@ -1,4 +1,4 @@
-# JUMPFLIX Rust desktop preview 4
+# JUMPFLIX Rust desktop preview 5
 
 One Rust client serves Windows, Linux and macOS. Rust owns authentication,
 the catalog, history and account sync. The UI uses local HTML, CSS and JS
@@ -51,6 +51,16 @@ Escape dismisses the active panel or countdown, leaves fullscreen and then
 closes playback. F11 works throughout the app. Provider restrictions and
 system WebView support can affect playback and controls.
 
+## Profiles, lists and community stats
+
+Open **Account → Community stats** to see daily activity, the most watched
+titles and the XPOP leaderboard. Select a contributor to see their public
+profile and lists. Sign in and open **Account → Profile & lists** to edit
+your public bio, Instagram handle and YouTube channel. New lists start
+private. Use **Lists** on a film or series to add or remove it. The bookmark
+still uses the separate private **My list**. Profile and list changes need
+an internet connection and are shared with jumpflix.tv.
+
 ## Development
 
 Run `cargo test --locked --release` for the local account API fixtures and
@@ -58,7 +68,7 @@ catalog checks. No test credentials or production writes are needed.
 On Windows x64 with Rust GNU and MinGW run `./package.ps1`. On Linux install
 libwebkit2gtk-4.1-dev, libgtk-3-dev, libssl-dev, libdbus-1-dev, pkg-config and a C compiler.
 On macOS install Xcode command line tools and both Rust apple-darwin targets.
-Run `bash package.sh` on Linux or macOS. Artifacts go to `../build/rust-preview4`.
+Run `bash package.sh` on Linux or macOS. Artifacts go to `../build/rust-preview5`.
 The GitHub workflow builds all three OS targets from desktop-rust.
 
 - Optional UI smoke test with Playwright and Chromium available to Node:

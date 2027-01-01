@@ -153,7 +153,12 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
     BackHandler(trail.routes.isNotEmpty() || state.selected != null || destination != Destination.Home) {
         if (trail.routes.isNotEmpty() || state.selected != null) browseBack() else destination = Destination.Home
     }
+    var community by remember(account.profile?.id) { mutableStateOf<CommunityPage?>(null) }
     JumpflixTheme {
+        community?.let { page ->
+            CommunityDialog(page, account.profile?.id, television, state.catalog?.visibleItems.orEmpty(),
+                close = { community = null }) { film -> community = null; selectFilm(film) }
+        }
         Row(Modifier.fillMaxSize().background(Background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             if (television) {
                 Column(Modifier.width(96.dp).fillMaxHeight().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -200,7 +205,7 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                         Details(selected, state, television, ::browseBack, { model.toggleSaved(selected.id) },
                             interaction.takeIf { it.itemId == selected.id && it.ownerId == account.profile?.id } ?: MediaAccountState(), account.profile != null,
                             watched.orEmpty(), { model.loadInteractions(selected) }, { navigate(Destination.Account) },
-                            { model.rate(selected, it) }, { model.review(selected, it) }, { model.markWatched(selected, it) }, ::openProfile) { source, key, title ->
+                            { model.rate(selected, it) }, { model.review(selected, it) }, { model.markWatched(selected, it) }, ::openProfile, { community = CommunityPage("me", selected) }) { source, key, title ->
                             PlaybackActivity.open(context, selected.id, key, title, source)
                         }
                     } else when (destination) {
@@ -212,12 +217,12 @@ fun JumpflixApp(model: CatalogViewModel, television: Boolean, initialSlug: Strin
                             }, account.loading || xpop.loading)
                         }
                         Destination.Search -> Search(state, people, queryState, peopleModeState, television, ::selectFilm, ::openProfile, model::refreshMusic, watchedFilms)
-                        Destination.Library -> Library(state, television, watchedFilms, account.profile != null, ::selectFilm)
+                        Destination.Library -> Library(state, television, watchedFilms, account.profile != null, ::selectFilm) { community = CommunityPage("me") }
                         Destination.Account -> {
                             if (television) TvPairingDialog(model)
                             AccountScreen(account, television, model::signIn, model::signOut, model::restoreAccount,
                                 model::beginGoogle, model::cancelGoogle, xpop, model::refreshXpop,
-                                navigationVersion = accountNavigationVersion, pairTv = model::startPairing)
+                                navigationVersion = accountNavigationVersion, pairTv = model::startPairing, community = { community = CommunityPage(it) })
                         }
                         Destination.Settings -> Settings(state, television, model::refresh)
                     }
@@ -473,7 +478,7 @@ private fun Search(state: CatalogState, people: List<Person>, queryState: Mutabl
 }
 
 @Composable
-private fun Library(state: CatalogState, tv: Boolean, watched: Set<String>, signedIn: Boolean, select: (CatalogItem) -> Unit) {
+private fun Library(state: CatalogState, tv: Boolean, watched: Set<String>, signedIn: Boolean, select: (CatalogItem) -> Unit, lists: () -> Unit) {
     val films = state.catalog?.visibleItems.orEmpty().filter { it.id in state.saved }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 24.dp)) {
         PageHeading("Your next movie night", when {
@@ -482,6 +487,7 @@ private fun Library(state: CatalogState, tv: Boolean, watched: Set<String>, sign
             else -> "Your list is saved on this device."
         })
         Spacer(Modifier.height(24.dp))
+        if (signedIn) AppAction("Your lists", tv, modifier = Modifier.padding(bottom = 14.dp), action = lists)
         if (films.isEmpty()) EmptyState("Make room for a good film", "Tap the bookmark on a film to save it here.")
         else FilmGrid(films, tv, watched, select)
     }
@@ -498,7 +504,7 @@ private fun FilmGrid(items: List<CatalogItem>, tv: Boolean, watched: Set<String>
 @Composable
 private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: () -> Unit, toggleSaved: () -> Unit,
     account: MediaAccountState, signedIn: Boolean, history: Set<String>, retry: () -> Unit, signIn: () -> Unit, rate: (Int) -> Unit, review: (String) -> Unit,
-    markWatched: (Episode?) -> Unit, profile: (String) -> Unit, play: (PlaybackSource, String, String) -> Unit) {
+    markWatched: (Episode?) -> Unit, profile: (String) -> Unit, lists: () -> Unit, play: (PlaybackSource, String, String) -> Unit) {
     val context = LocalContext.current
     val focusRequester = remember(item.id) { FocusRequester() }
     val creditsFocus = remember(item.id) { FocusRequester() }
@@ -552,6 +558,7 @@ private fun Details(item: CatalogItem, state: CatalogState, tv: Boolean, back: (
                     }
                     val saved = item.id in state.saved
                     AppIconAction(if (saved) "Remove from my list" else "Save to my list", if (saved) Icons.Outlined.BookmarkAdded else Icons.Outlined.BookmarkAdd, tv, selected = saved, action = toggleSaved)
+                    if (signedIn) Action("Lists", false, tv, onClick = lists)
                     if (item.type == "series") Action("Episodes", choice == null, tv) {
                         scope.launch { detailList.scrollToItem(1); focusSeason = tv }
                     }

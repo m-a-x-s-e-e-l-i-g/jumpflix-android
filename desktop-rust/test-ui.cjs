@@ -16,7 +16,7 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
       if (url.host === 'jumpflix.localhost') {
         const name = url.pathname.slice(1) || 'index.html';
         const files = {'index.html':'src/index.html','style.css':'src/style.css','app.js':'src/app.js',
-          'discovery.js':'src/discovery.js','account.js':'src/account.js','controls.js':'src/controls.js','player.js':'src/player.js','kernel.svg':'src/kernel.svg',
+          'community.js':'src/community.js','discovery.js':'src/discovery.js','account.js':'src/account.js','controls.js':'src/controls.js','player.js':'src/player.js','kernel.svg':'src/kernel.svg',
           'brand.ttf':'../app/src/main/res/font/bebas_neue.ttf','popcorn.png':'../app/src/main/res/drawable-nodpi/mascot_icon.png'};
         return files[name] ? route.fulfill({path:files[name]}) : route.abort();
       }
@@ -137,6 +137,45 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     };
     const reply = (op,account) => page.evaluate(payload => onAccount(payload), {op,account});
     await reply('login',account);
+    const communityReply = async data => {
+      const {op,request}=await sent();
+      assert.equal(op,'community');
+      await page.evaluate(r=>onAccount(r),{op,request,data});
+    };
+    const modal = page.locator('#sheet');
+    const action = name => modal.getByRole('button',{name,exact:true}).click();
+    const profile={id:'fixture',name:'Alex',bio:'Jump!',instagram:'',youtube:'',points:30,watched:3,ratings:1,reviews:0,lists:[]};
+    await page.click('#community');
+    await communityReply({activity:[{day:'2026-01-01',active:3}],members:50,ratings:5,reviews:2,average:8,movies:200,series:5,episodes:40,
+      leaders:[{id:'public',name:'Sky',points:25}],top:[{id:'movie:316',watchers:2}]});
+    await action('Sky · 25 XPOP');
+    assert.equal((await sent()).target,'public');
+    await communityReply({...profile,id:'public',name:'Sky'});
+    assert.equal(await modal.getByText('Edit profile').count(),0);
+    await action('Close');
+    await page.getByText('Profile & lists',{exact:true}).click();
+    await communityReply(profile);
+    await action('Edit profile');
+    await modal.getByLabel('Bio').fill('Test bio');
+    await action('Save');
+    assert.equal((await sent()).change.bio,'Test bio');
+    await communityReply({...profile,bio:'Test bio'});
+    await action('New list');
+    await modal.getByLabel('List name').fill('Trips');
+    await action('Save');
+    assert.deepEqual((await sent()).change,{action:'create',title:'Trips',visible:false});
+    profile.lists=[{id:'list1',title:'Trips',visible:false,items:[]}];
+    await communityReply(profile);
+    await action('Trips · Private · 0');
+    await action('Edit list');
+    await modal.getByLabel('Public list').check();
+    await action('Save');
+    assert.deepEqual((await sent()).change,{action:'edit',list:'list1',title:'Trips',visible:true});
+    profile.lists[0].visible=true;
+    await communityReply(profile);
+    await action('Delete list');
+    await action('Cancel');
+    await action('Close');
     assert.equal(await page.textContent('#points'),'30');
     await page.evaluate(() => onAccount({op:'support',google:true}));
     assert.equal(await page.getByText('Continue with Google').isVisible(),false);
@@ -147,6 +186,16 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     assert.equal(await page.locator('.card').count(),0);
     await page.click('#home');
     await page.locator('#continuing .entry').click();
+    await page.getByRole('button',{name:'Lists',exact:true}).click();
+    await communityReply(profile);
+    await action('＋  Trips · Public · 0');
+    assert.deepEqual((await sent()).change,{action:'add',list:'list1',media:316});
+    profile.lists[0].items.push(316);
+    await communityReply(profile);
+    await action('✓  Trips · Public · 1');
+    assert.equal((await sent()).change.action,'remove');
+    await communityReply(profile);
+    await action('Close');
     assert.equal(await page.inputValue('#extra select'),'8');
     await page.fill('#reviewText','My review');
     await page.getByText('Publish review').click();
@@ -285,6 +334,6 @@ const {items} = require('../app/src/main/assets/catalog-seed.json');
     assert.equal(await page.isVisible('#signin'),false);
     assert.equal(await page.textContent('#member h1'),'Sam');
     assert.deepEqual(errors,[]);
-    console.log('Passed browse, shuffle, profiles, music, public reviews, credits, account, playback and autoplay');
+    console.log('Passed community stats, profile editing, private and public lists, browse, shuffle, profiles, music, public reviews, credits, account, playback and autoplay');
   } finally { await browser.close(); }
 })().catch(err => {console.error(err); process.exitCode = 1;});
