@@ -26,6 +26,28 @@ Windows Authenticode and Apple notarization are separate from Sigstore.
 Windows may still warn about the .exe. The macOS application has an ad hoc
 signature. Neither platform checks a detached Cosign bundle automatically.
 
+## Windows distribution
+
+The current portable alphas have detached Sigstore signatures only.
+We are preparing an application for free code signing provided by
+[SignPath.io](https://signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). We have not received approval.
+Only releases explicitly marked as Authenticode signed use this channel.
+The Microsoft Store will sign its own MSIX packages after certification.
+
+- **Author, reviewer and signing approver** — [Max Seelig](https://github.com/m-a-x-s-e-e-l-i-g).
+  External contributions require maintainer review. Each signing request
+  requires manual review of the source commit, build and release contents.
+  Require MFA for GitHub and SignPath access.
+- **Scope** — Only the project's own `jumpflix.exe` built on GitHub Actions
+  from reviewed `main` is eligible. The bundled WebView2 loader retains its
+  Microsoft signature. Verify the executable with
+  `Get-AuthenticodeSignature .\jumpflix.exe` and check for a valid
+  SignPath Foundation signature on releases that advertise it.
+- **Privacy** — See the [desktop policy](DESKTOP-PRIVACY.md) for catalog
+  requests, video providers, account sync and local data.
+- **Packaging and approval** — See the [Windows release guide](WINDOWS.md).
+
 ## Android and Android TV
 
 One package, `tv.jumpflix.android`, covers both. Use the Android SDK's

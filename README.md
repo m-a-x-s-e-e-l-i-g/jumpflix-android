@@ -104,7 +104,9 @@ block it. See [Apple’s guide to opening downloaded apps](https://support.apple
 
 Every release download has a matching Sigstore signature. See the
 [verification guide](docs/SIGNING.md) for Cosign commands, Android certificate
-fingerprints and upgrade compatibility.
+fingerprints and upgrade compatibility. We are preparing SignPath Foundation
+signing for future Windows downloads. See the [Windows release guide](docs/WINDOWS.md)
+and [desktop privacy policy](docs/DESKTOP-PRIVACY.md).
 
 ## Playback and account notes
 

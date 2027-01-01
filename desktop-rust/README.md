@@ -12,6 +12,13 @@ through Wry and the system WebView. No JVM or browser engine is bundled.
 - macOS — the macOS build job produces a universal Jumpflix.app for Intel
   and Apple Silicon. Local preview builds are ad hoc signed and not notarized.
 
+[Desktop privacy policy](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/blob/main/docs/DESKTOP-PRIVACY.md)
+· [Code signing policy](https://github.com/m-a-x-s-e-e-l-i-g/jumpflix-android/blob/main/docs/SIGNING.md)
+
+To uninstall, sign out and delete the extracted Windows folder or remove
+the Store app from Windows Settings. The portable client keeps its guest
+data and cache in `%LOCALAPPDATA%\jumpflix-rust`.
+
 ## Account and viewing
 
 Use Account to sign in with your JUMPFLIX email and password. Google sign-in
