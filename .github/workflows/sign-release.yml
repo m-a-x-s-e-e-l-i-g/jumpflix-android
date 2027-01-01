@@ -1,0 +1,101 @@
+name: Sign release downloads
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing public release tag
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: sign-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'm-a-x-s-e-e-l-i-g/jumpflix-android' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # No source checkout. Release archives are treated strictly as data.
+      - name: Fetch and check the published manifest and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]
+          gh release view "$TAG" --json isDraft,tagName,assets > release.json
+          jq -e --arg tag "$TAG" '(.isDraft == false) and (.tagName == $tag)' release.json
+          mkdir payload bundles
+          gh release download "$TAG" --dir payload --pattern 'SHA256SUMS.txt'
+          python3 - <<'PY'
+          import json, pathlib, re
+          assets = {x["name"] for x in json.load(open("release.json"))["assets"]}
+          lines = pathlib.Path("payload/SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+          files = {"SHA256SUMS.txt"}
+          for line in lines:
+              match = re.fullmatch(r"[a-fA-F0-9]{64} [ *](INSTALL\.md|jumpflix-[a-zA-Z0-9_.-]+)",line)
+              if not match or match[1] in files or match[1].endswith(".sigstore.json"):
+                  raise SystemExit("Unexpected manifest entry")
+              files.add(match[1])
+          if len(files)<2 or not files <= assets or assets - files - {f+".sigstore.json" for f in files}:
+              raise SystemExit("Manifest does not cover every release file")
+          pathlib.Path("files").write_text("\n".join(sorted(files))+"\n")
+          PY
+          while read -r file; do
+            if [[ "$file" != SHA256SUMS.txt ]]; then
+              gh release download "$TAG" --dir payload --pattern "$file"
+            fi
+            if jq -e --arg name "$file.sigstore.json" '.assets | any(.name == $name)' release.json >/dev/null; then
+              gh release download "$TAG" --dir bundles --pattern "$file.sigstore.json"
+            fi
+          done < files
+          (cd payload && sha256sum --strict -c SHA256SUMS.txt)
+      - name: Install pinned Cosign 3.1.7
+        run: |
+          curl -fsSL --retry 3 https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o cosign
+          echo '51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign' | sha256sum -c -
+          chmod +x cosign
+      - name: Sign and verify each download with GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir new
+          while read -r file; do
+            bundle="bundles/$file.sigstore.json"
+            if [[ ! -e "$bundle" ]]; then
+              bundle="new/$file.sigstore.json"
+              ./cosign sign-blob --yes --bundle "$bundle" "payload/$file"
+            fi
+            issuer=https://token.actions.githubusercontent.com
+            workflow="https://github.com/$GH_REPO/.github/workflows/sign-release.yml"
+            ref="$GITHUB_REF"
+            if [[ "$bundle" == bundles/* ]]; then
+              # A manual retry on main may encounter an existing tag signature.
+              if ./cosign verify-blob --bundle "$bundle" --certificate-identity "$workflow@refs/tags/$TAG" --certificate-oidc-issuer "$issuer" "payload/$file"; then
+                continue
+              fi
+              ref=refs/heads/main
+            fi
+            ./cosign verify-blob --bundle "$bundle" --certificate-identity "$workflow@$ref" --certificate-oidc-issuer "$issuer" "payload/$file"
+          done < files
+      - name: Add verified signatures without replacing release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          signatures=(new/*.sigstore.json)
+          if (( ${#signatures[@]} )); then gh release upload "$TAG" "${signatures[@]}"; fi

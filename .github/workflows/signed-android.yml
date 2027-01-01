@@ -1,0 +1,85 @@
+name: Signed Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/build.gradle.kts']
+
+permissions: {}
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm-a-x-s-e-e-l-i-g/jumpflix-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash ./gradlew :app:testDebugUnitTest :app:assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    permissions: {}
+    steps:
+      # No source checkout, project scripts or Gradle in the signing job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          path: input
+      - name: Validate the unsigned package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$tools/aapt" dump badging input/app-release-unsigned.apk > badging
+          grep -F "package: name='tv.jumpflix.android'" badging
+          if grep -q '^application-debuggable' badging; then exit 1; fi
+          mkdir signed
+      - name: Sign release APK for Android and Android TV
+        shell: bash
+        env:
+          STORE: ${{ secrets.JUMPFLIX_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.JUMPFLIX_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/key.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$key"
+          unset STORE
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 \
+            --ks-key-alias jumpflix --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD \
+            --debuggable-apk-permitted false --v4-signing-enabled false \
+            --out signed/jumpflix-android.apk input/app-release-unsigned.apk
+      - name: Verify the permanent signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs signed/jumpflix-android.apk | tee verify.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 7f087ca91050364c57150bfcd845bbabed6f836990917216af4d396e5050391d' verify.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jumpflix-android-release
+          path: signed/jumpflix-android.apk
+          if-no-files-found: error
+          retention-days: 14
